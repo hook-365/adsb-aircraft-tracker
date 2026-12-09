@@ -3,6 +3,7 @@
 [![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)
+[![Active installs][installs-shield]][installs]
 
 A comprehensive Home Assistant integration for tracking aircraft using ADSB data from dump1090/tar1090 feeders, with built-in dashboard cards, voice queries and military aircraft alerts.
 
@@ -1005,6 +1006,8 @@ This project is under the [MIT License](LICENSE).
 
 [commits-shield]: https://img.shields.io/github/commit-activity/y/hook-365/adsb-aircraft-tracker.svg?style=for-the-badge
 [commits]: https://github.com/hook-365/adsb-aircraft-tracker/commits/main
+[installs-shield]: https://img.shields.io/badge/dynamic/json?style=for-the-badge&label=active%20installs&color=41BDF5&url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json&query=%24.adsb_aircraft_tracker.total
+[installs]: https://analytics.home-assistant.io/custom_integrations.json
 [license-shield]: https://img.shields.io/github/license/hook-365/adsb-aircraft-tracker.svg?style=for-the-badge
 [releases-shield]: https://img.shields.io/github/release/hook-365/adsb-aircraft-tracker.svg?style=for-the-badge
 [releases]: https://github.com/hook-365/adsb-aircraft-tracker/releases
