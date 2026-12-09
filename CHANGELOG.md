@@ -10,6 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Releases now ship as a zip file.** HACS downloads
+  `adsb_aircraft_tracker.zip` from each release instead of copying files from
+  the repository, which also lets the HACS store show a download count.
+  Nothing changes in how you install or update.
+
 ## [1.11.1] - 2026-11-21
 
 ### Fixed

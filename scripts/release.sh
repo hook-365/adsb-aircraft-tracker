@@ -12,6 +12,13 @@
 # bottom are updated. That section becomes the GitHub release body, which
 # HACS shows users when it offers the update.
 #
+# HACS installs from a release asset, not from the tag's source: hacs.json sets
+# zip_release with filename adsb_aircraft_tracker.zip, so EVERY release must
+# carry that zip (the component directory's contents at the zip root) or the
+# install/update fails in HACS. The zip is built here from the tagged commit
+# and attached when the release is created; its download count is the number
+# HACS shows in the store.
+#
 # Without --push it commits "release: vX.Y.Z" and creates the annotated tag,
 # then prints the push + gh commands. With --push it also pushes main + tag
 # and creates the GitHub release (HACS installs from releases).
@@ -55,13 +62,17 @@ git add "$C/manifest.json" "$C/const.py" CHANGELOG.md
 git commit -q -m "release: v$ver"
 git tag -a "v$ver" -m "Release v$ver"
 echo "committed $(git rev-parse --short HEAD), tagged v$ver"
+zip="$(mktemp -d)/adsb_aircraft_tracker.zip"
+git archive --format=zip -o "$zip" "v$ver:$C"
+unzip -l "$zip" manifest.json >/dev/null || { echo "zip has no manifest.json at its root" >&2; exit 1; }
 title=$(sed -n 's/^- \*\*\([^*]*\)\*\*.*/\1/p' "$notes" | head -1 | sed 's/\.$//')
 title="v$ver${title:+ — $title}"
 branch=$(git rev-parse --abbrev-ref HEAD)
 if [[ "$push" == "--push" ]]; then
   git push origin "$branch" "v$ver"
-  gh release create "v$ver" --title "$title" --notes-file "$notes"
+  gh release create "v$ver" --title "$title" --notes-file "$notes" "$zip"
 else
   echo "release notes written to $notes"
-  echo "next: git push origin $branch v$ver && gh release create v$ver --title '$title' --notes-file $notes"
+  echo "release asset written to $zip (must be attached — HACS installs from it)"
+  echo "next: git push origin $branch v$ver && gh release create v$ver --title '$title' --notes-file $notes $zip"
 fi

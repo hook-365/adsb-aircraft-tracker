@@ -1,4 +1,6 @@
 {
   "name": "ADSB Aircraft Tracker",
-  "homeassistant": "2023.7.0"
+  "homeassistant": "2023.7.0",
+  "zip_release": true,
+  "filename": "adsb_aircraft_tracker.zip"
 }
