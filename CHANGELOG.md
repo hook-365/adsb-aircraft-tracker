@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-10
+
 ### Added
 - **Notable aircraft: police, air ambulance, government, firefighting and
   coast guard.** Turn on **CONFIGURE → Notable Aircraft** and the integration
@@ -295,7 +297,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.11.2...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.12.0
 [1.11.2]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.11.2
 [1.11.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.11.1
 [1.11.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.11.0
