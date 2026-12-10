@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import notable
 from .geo import distance_and_bearing
 from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 
@@ -30,12 +31,15 @@ from .const import (
     CONF_ADSB_PORT,
     CONF_ADSB_PATH,
     CONF_DISTANCE_LIMIT,
+    CONF_NOTABLE_ENABLED,
     CONF_UNITS,
     DEFAULT_ADSB_PORT,
     DEFAULT_ADSB_PATH,
     DEFAULT_DISTANCE_LIMIT,
+    DEFAULT_NOTABLE_ENABLED,
     DEFAULT_UNITS,
     MILITARY_DB_URL,
+    PLANE_ALERT_DB_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -128,6 +132,16 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         # Registration/type for every aircraft in the same download
         self._registry: AircraftRegistry | None = None
 
+        # Notable aircraft groups (plane-alert-db): hex -> group, operator,
+        # type. Only downloaded when the option is on.
+        self.notable_enabled = bool(
+            config.get(CONF_NOTABLE_ENABLED, DEFAULT_NOTABLE_ENABLED)
+        )
+        self._notable_database: dict[str, dict[str, str]] | None = None
+        self._notable_counts: dict[str, int] = {}
+        self._notable_last_updated: datetime | None = None
+        self._notable_loading = False
+
         # Set by __init__ after setup; routes fill the route_* attributes
         self.route_client = None
         # Set by __init__ after setup (None = photos disabled); fills photo_*
@@ -149,6 +163,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
 
         # Initial military database load (refreshed daily by a timer in __init__)
         self.hass.async_create_task(self._async_load_military_database())
+        if self.notable_enabled:
+            self.hass.async_create_task(self._async_load_notable_database())
 
     async def _async_load_aircraft_types_db(self) -> None:
         """Load the bundled tar1090-db aircraft types without blocking the event loop."""
@@ -346,6 +362,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         # Sort by distance (closest first), putting aircraft without distance at end
         processed_aircraft.sort(key=lambda x: x.get("distance_mi") if x.get("distance_mi") is not None else 999)
 
+        self._tag_categories(processed_aircraft)
         self._attach_routes(processed_aircraft)
         self._attach_photos(processed_aircraft)
 
@@ -445,7 +462,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             self.async_update_listeners()
 
     # Photos are looked up only for aircraft the cards and notifications
-    # can show: the nearest few plus anything military.
+    # can show: the nearest few plus anything military or notable.
     PHOTO_LOOKUP_NEAREST = 5
 
     def _attach_photos(
@@ -454,8 +471,9 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         """Add cached planespotters.net photos; look up new ones in the background.
 
         Every aircraft gets whatever is cached (valid or "no photo"). Lookups
-        are limited to the nearest PHOTO_LOOKUP_NEAREST and any military
-        aircraft, one background batch at a time, cached 24 hours either way.
+        are limited to the nearest PHOTO_LOOKUP_NEAREST and any military or
+        notable aircraft, one background batch at a time, cached 24 hours
+        either way.
         """
         if self.photo_client is None:
             return
@@ -470,7 +488,11 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         if not lookup or self._photo_lookup_running or self.photo_client.is_backing_off():
             return
         ranked = [a for a in aircraft_list if a.get("distance_mi") is not None]
-        candidates = ranked[: self.PHOTO_LOOKUP_NEAREST] + self.detect_military_aircraft(aircraft_list)
+        candidates = (
+            ranked[: self.PHOTO_LOOKUP_NEAREST]
+            + self.detect_military_aircraft(aircraft_list)
+            + self.notable_aircraft(aircraft_list)
+        )
         uncached = []
         for aircraft in candidates:
             hex_code = aircraft.get("hex")
@@ -650,6 +672,92 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 aircraft["_detection_reasons"] = ["DATABASE_MATCH"]
                 military.append(aircraft)
         return military
+
+    def is_military(self, hex_code: str | None) -> bool:
+        """True when the hex code is in the military database."""
+        return bool(
+            self._military_database
+            and (hex_code or "").upper() in self._military_database
+        )
+
+    async def _async_load_notable_database(self) -> None:
+        """Download and parse plane-alert-db (the notable aircraft groups).
+
+        Same contract as the military database: safe to call repeatedly,
+        and a failed download or an unreadable file keeps the previous copy.
+        """
+        if self._notable_loading:
+            return
+        self._notable_loading = True
+        try:
+            session = async_get_clientsession(self.hass)
+            async with asyncio.timeout(60):
+                async with session.get(PLANE_ALERT_DB_URL) as response:
+                    if response.status != 200:
+                        _LOGGER.warning(
+                            "Failed to load plane-alert-db: HTTP %d", response.status
+                        )
+                        return
+                    content = await response.text(encoding="utf-8")
+
+            # ~17,000 rows: parse off the event loop
+            database = await self.hass.async_add_executor_job(notable.parse, content)
+            self._notable_database = database
+            self._notable_counts = notable.counts(database)
+            self._notable_last_updated = datetime.now()
+            _LOGGER.info(
+                "Loaded %d notable aircraft from plane-alert-db", len(database)
+            )
+        except Exception as err:  # noqa: BLE001 - keep the previous copy
+            _LOGGER.error("Error loading plane-alert-db: %s", err)
+        finally:
+            self._notable_loading = False
+
+    def _tag_categories(self, aircraft_list: list[dict[str, Any]]) -> None:
+        """Set alert_category / alert_icon on every aircraft.
+
+        A notable group when the hex code is in plane-alert-db (option on),
+        otherwise "military" for the military database, otherwise None. An
+        aircraft in both keeps the more specific group here; military
+        detection itself is not affected. plane-alert-db also fills in an
+        operator or type the feeder did not send.
+        """
+        for aircraft in aircraft_list:
+            hex_code = (aircraft.get("hex") or "").upper()
+            info = self._notable_database.get(hex_code) if self._notable_database else None
+            if info:
+                category = info["group"]
+                if info["operator"] and aircraft.get("operator") in (None, "", "Unknown"):
+                    aircraft["operator"] = info["operator"]
+                if info["type"] and aircraft.get("description") in (None, "", "Unknown aircraft"):
+                    aircraft["description"] = info["type"]
+            elif self.is_military(hex_code):
+                category = "military"
+            else:
+                category = None
+            aircraft["alert_category"] = category
+            aircraft["alert_icon"] = notable.GROUP_ICONS.get(category)
+
+    def notable_aircraft(
+        self, aircraft_list: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """The aircraft tagged with one of the notable groups."""
+        return [
+            aircraft for aircraft in aircraft_list or []
+            if aircraft.get("alert_category") in notable.GROUPS
+        ]
+
+    def get_notable_database_status(self) -> dict[str, Any]:
+        """plane-alert-db status for monitoring."""
+        database = self._notable_database
+        updated = self._notable_last_updated
+        return {
+            "enabled": self.notable_enabled,
+            "database_loaded": database is not None,
+            "database_size": len(database) if database else 0,
+            "groups": dict(self._notable_counts),
+            "last_updated": updated.isoformat() if updated else None,
+        }
 
     def get_military_database_status(self) -> dict[str, Any]:
         """Get military database status for monitoring."""

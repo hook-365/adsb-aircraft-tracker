@@ -10,6 +10,36 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Notable aircraft: police, air ambulance, government, firefighting and
+  coast guard.** Turn on **CONFIGURE → Notable Aircraft** and the integration
+  recognises these aircraft by ICAO hex code from
+  [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), a
+  community list downloaded to your Home Assistant once a day. Off by
+  default; nothing is downloaded until you turn it on
+  ([#13](https://github.com/hook-365/adsb-aircraft-tracker/issues/13),
+  thanks [@vblimits](https://github.com/vblimits)).
+  - **An alert per group**, each with its own on/off switch, its own title
+    and message (**CONFIGURE → Alert Wording: notable aircraft**), its own
+    tick in quiet hours and its own Snooze button. The new alerts start out
+    silenced during quiet hours.
+  - **`alert_category` and `alert_icon` on every aircraft** in the sensors
+    and in the alert event: `ems` 🚑, `police` 🚓, `government` 🏛️, `fire` 🔥,
+    `coastguard` ⚓, and `military` 🪖 for the existing military database.
+  - **`sensor.adsb_notable_aircraft`**: how many are in range, a count per
+    group and the list of aircraft.
+  - **Cards** show the category icon next to the callsign, and the stats
+    card gains notable-aircraft tiles.
+  - An aircraft that is in a group and also military sends the military
+    alert when that alert is on, now with a `Category:` line, never both.
+  - Photos are looked up for notable aircraft, and plane-alert-db fills in
+    the operator or type when the feeder sends none.
+
+### Changed
+- The built-in military alert message gains a `Category:` line for aircraft
+  that are also in a notable group, and custom wording gains a `{group}`
+  token. Military detection itself is unchanged.
+
 ## [1.11.2] - 2026-12-09
 
 ### Changed

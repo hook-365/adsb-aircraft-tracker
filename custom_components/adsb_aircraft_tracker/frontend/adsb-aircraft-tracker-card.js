@@ -9,6 +9,10 @@
  *   custom:adsb-military-card           all-clear / military aircraft alert
  *   custom:adsb-stats-card              tracked count, closest, military, DB
  *
+ * Aircraft the integration has put in a category (military, or with the
+ * notable-aircraft option on: air ambulance, police, government, firefighting,
+ * coast guard) get that category's icon next to their callsign.
+ *
  * No card hardcodes entity ids. Each finds its tracker's entities through the
  * entity registry by platform + device + translation_key, so they work on old
  * installs (whatever ids they registered), new installs, renamed entities and
@@ -27,6 +31,17 @@ const ROLES = {
   military_aircraft: /_military_aircraft_present$/,
   military_details: /_military_aircraft_details$/,
   military_database_status: /_military_database_status$/,
+  notable_aircraft: /_notable_aircraft$/,
+};
+
+// alert_category -> [icon, name, color]
+const CATEGORIES = {
+  military: ["mdi:shield-airplane", "Military", "var(--error-color)"],
+  ems: ["mdi:ambulance", "Air ambulance", "#e53935"],
+  police: ["mdi:police-badge", "Police", "#1e88e5"],
+  government: ["mdi:bank", "Government", "#8e6bbf"],
+  fire: ["mdi:fire", "Firefighting", "#fb8c00"],
+  coastguard: ["mdi:anchor", "Coast guard", "#00897b"],
 };
 
 const esc = (value) =>
@@ -85,6 +100,8 @@ const BASE_STYLE = `
   .credit { font-size: 0.75em; color: var(--secondary-text-color); }
   .credit a { color: inherit; text-decoration: none; }
   .credit a:hover { text-decoration: underline; }
+  /* .row prefix: must outrank each card's own ".row ha-icon" size */
+  ha-icon.cat, .row ha-icon.cat { --mdc-icon-size: 18px; flex: none; align-self: center; }
 `;
 
 // Photo options shared by the cards' visual editors
@@ -107,6 +124,14 @@ const photoMode = (config, fallback) => (config.photos === undefined ? fallback 
 const thumbOrIcon = (a) => a.photo_thumbnail
   ? `<img class="thumb" src="${esc(a.photo_thumbnail)}" alt="" loading="lazy" title="${esc(a.photo_photographer ? `Photo © ${a.photo_photographer} · planespotters.net` : "planespotters.net")}">`
   : `<ha-icon class="plane nophoto" icon="mdi:airplane"></ha-icon>`;
+
+// Icon of the aircraft's category next to its callsign; nothing for most aircraft
+const categoryIcon = (a) => {
+  const cat = CATEGORIES[a.alert_category];
+  return cat
+    ? `<ha-icon class="cat" icon="${cat[0]}" title="${esc(cat[1])}" style="color: ${cat[2]}"></ha-icon>`
+    : "";
+};
 
 // planespotters.net asks for photographer credit and a link to the photo page
 const photoCredit = (a) => a.photo_link
@@ -254,7 +279,7 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
         <div class="row" data-entity="${esc(this._ids.top_aircraft)}">
           ${photos ? thumbOrIcon(a) : `<ha-icon class="plane" icon="mdi:airplane"></ha-icon>`}
           <div class="main">
-            <div class="line1"><span class="ident">${esc(ident)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}${route}</div>
+            <div class="line1"><span class="ident">${esc(ident)}</span>${categoryIcon(a)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}${route}</div>
             <div class="line2">${facts}${desc ? ` · ${esc(desc)}` : ""}</div>
           </div>
         </div>`);
@@ -294,7 +319,8 @@ class AdsbClosestAircraftCard extends AdsbBaseCard {
     .photo .credit { padding: 4px 10px; }
     .hero { display: flex; gap: 14px; align-items: center; padding: 0 16px 8px; }
     .hero ha-icon { --mdc-icon-size: 44px; flex: none; }
-    .ident { font-size: 1.6em; font-weight: 600; line-height: 1.2; }
+    .ident { font-size: 1.6em; font-weight: 600; line-height: 1.2; display: flex; align-items: center; gap: 8px; }
+    .hero .ident ha-icon.cat { --mdc-icon-size: 24px; }
     .sub { color: var(--secondary-text-color); }
     .routebox { margin: 4px 16px 8px; padding: 10px 12px; border-radius: 10px; background: var(--secondary-background-color); display: flex; align-items: center; gap: 10px; }
     .stop { flex: 1; min-width: 0; }
@@ -351,8 +377,8 @@ class AdsbClosestAircraftCard extends AdsbBaseCard {
         <div class="hero">
           ${heroIcon}
           <div>
-            <div class="ident">${esc(ident)}</div>
-            <div class="sub">${esc(subParts.filter(Boolean).join(" · "))}</div>
+            <div class="ident">${esc(ident)}${categoryIcon(a)}</div>
+            <div class="sub">${esc([CATEGORIES[a.alert_category]?.[1], ...subParts].filter(Boolean).join(" · "))}</div>
             ${operator}${heroCredit}
           </div>
         </div>
@@ -420,7 +446,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
       const facts = [m.description && m.description !== "Unknown aircraft" ? m.description : null,
         m.distance_display && m.distance_display !== "Unknown" ? m.distance_display : null,
         alt ? altitudeText(m, alt) : null].filter(Boolean).map(esc).join(" · ");
-      rows.push(`<div class="row">${photos ? thumbOrIcon(m) : ""}<span class="ident">${esc(identOf(m))}</span><span class="facts">${facts}</span></div>`);
+      rows.push(`<div class="row">${photos ? thumbOrIcon(m) : ""}<span class="ident">${esc(identOf(m))}</span>${m.alert_category !== "military" ? categoryIcon(m) : ""}<span class="facts">${facts}</span></div>`);
     }
     const count = details.military_count ?? rows.length;
     return `
@@ -440,7 +466,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
 /* ----- Stats tile ------------------------------------------------------- */
 
 class AdsbStatsCard extends AdsbBaseCard {
-  static watch = ["all_aircraft", "military_details", "military_database_status", "closest_aircraft"];
+  static watch = ["all_aircraft", "military_details", "military_database_status", "closest_aircraft", "notable_aircraft"];
   static defaultTitle = "ADS-B receiver";
   static style = `
     .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 0 16px 16px; }
@@ -460,6 +486,10 @@ class AdsbStatsCard extends AdsbBaseCard {
       ? Math.max(0, Math.round(Date.now() / 1000 - all.last_update)) : null;
     const age = updated === null ? "" : updated < 60 ? `updated ${updated}s ago` : `updated ${Math.round(updated / 60)} min ago`;
     const milCount = mil.military_count ?? 0;
+    // Only there when the notable-aircraft option is on
+    const notable = this._state("notable_aircraft");
+    const notableCount = Number(notable?.state) || 0;
+    const notableDb = notable?.attributes || {};
     const tile = (entity, num, label, cls = "") =>
       `<div class="tile" data-entity="${esc(entity || "")}"><div class="num ${cls}">${num}</div><div class="label">${label}</div></div>`;
     return `
@@ -472,6 +502,10 @@ class AdsbStatsCard extends AdsbBaseCard {
           ${tile(this._ids.military_database_status,
             db.database_loaded ? `<span class="ok">✓</span> ${esc(Number(db.database_size || 0).toLocaleString())}` : `<span class="warn">✗</span>`,
             "Military DB")}
+          ${notable ? tile(this._ids.notable_aircraft, esc(notableCount), "Notable", notableCount ? "warn" : "") : ""}
+          ${notable ? tile(this._ids.notable_aircraft,
+            notableDb.database_loaded ? `<span class="ok">✓</span> ${esc(Number(notableDb.database_size || 0).toLocaleString())}` : `<span class="warn">✗</span>`,
+            "Notable DB") : ""}
         </div>
       </ha-card>`;
   }
@@ -481,7 +515,7 @@ class AdsbStatsCard extends AdsbBaseCard {
 
 const CARDS = [
   ["adsb-aircraft-tracker-card", AdsbAircraftTrackerCard, "ADSB Aircraft Tracker",
-    "Nearest aircraft with photo thumbnails, routes, altitude and speed, plus a military flag."],
+    "Nearest aircraft with photo thumbnails, routes, altitude and speed, plus military and notable-aircraft icons."],
   ["adsb-closest-aircraft-card", AdsbClosestAircraftCard, "ADSB Closest Aircraft",
     "The closest aircraft in detail: photo, type, operator, route, altitude trend and heading."],
   ["adsb-military-card", AdsbMilitaryCard, "ADSB Military Alert",

@@ -22,7 +22,8 @@ TOKENS: dict[str, str] = {
     "direction": "where it is from home, e.g. northwest",
     "heading": "where it is going, e.g. south",
     "trend": "↗️ climbing, ↘️ descending, → level",
-    "emoji": "icon for the alert or aircraft (🚁 🛫 🛬 🛩️ ✈️ 🪖 ⬆️ ⚠️ ⭐)",
+    "emoji": "icon for the alert or aircraft (🚁 🛫 🛬 🛩️ ✈️ 🪖 ⬆️ ⚠️ ⭐ 🚑 🚓 🏛️ 🔥 ⚓)",
+    "group": "Air ambulance, Police, Government, Firefighting or Coast guard (notable aircraft)",
     "angle": "degrees from straight up (overhead alert)",
     "where": "e.g. \"13° from straight up\" (overhead alert)",
     "squawk": "squawk code (emergency alert)",
@@ -35,7 +36,7 @@ TOKENS: dict[str, str] = {
 DEFAULTS: dict[str, tuple[str, str]] = {
     "military": (
         "🪖 MILITARY AIRCRAFT DETECTED",
-        "🪖 {name} at {altitude}{altitude_unit} {trend} {distance} away\nType: {type}\nSpeed: {speed}{speed_unit}\nCallsign: {flight}\nDetected by: {reasons}",
+        "🪖 {name} at {altitude}{altitude_unit} {trend} {distance} away\nType: {type}\nSpeed: {speed}{speed_unit}\nCallsign: {flight}\nCategory: {group}\nDetected by: {reasons}",
     ),
     "close_aircraft": (
         "✈️ LOW AIRCRAFT OVERHEAD",
@@ -54,6 +55,20 @@ DEFAULTS: dict[str, tuple[str, str]] = {
         "⭐ {name} at {altitude}{altitude_unit} {trend} {distance} away\n{type} • {speed}{speed_unit}\nTail: {tail}\nOperator: {operator}",
     ),
 }
+
+# The notable groups share one message; the title names the group
+NOTABLE_TITLES: dict[str, str] = {
+    "ems": "🚑 AIR AMBULANCE",
+    "police": "🚓 POLICE AIRCRAFT",
+    "government": "🏛️ GOVERNMENT AIRCRAFT",
+    "fire": "🔥 FIREFIGHTING AIRCRAFT",
+    "coastguard": "⚓ COAST GUARD AIRCRAFT",
+}
+NOTABLE_MESSAGE = (
+    "{emoji} {name} at {altitude}{altitude_unit} {trend} {distance} away\n"
+    "{type} • {speed}{speed_unit}\nTail: {tail}\nOperator: {operator}"
+)
+DEFAULTS.update({group: (title, NOTABLE_MESSAGE) for group, title in NOTABLE_TITLES.items()})
 
 _TOKEN_RE = re.compile(r"\{([a-z_]+)\}")
 

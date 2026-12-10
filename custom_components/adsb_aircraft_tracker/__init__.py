@@ -153,6 +153,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # otherwise)
     async def _async_refresh_military_db(now) -> None:
         await coordinator._async_load_military_database()
+        if coordinator.notable_enabled:
+            await coordinator._async_load_notable_database()
 
     entry.async_on_unload(
         async_track_time_interval(
@@ -241,11 +243,16 @@ async def _async_setup_services(hass: HomeAssistant, entry: ConfigEntry, coordin
         await coordinator._async_load_military_database()
         status = coordinator.get_military_database_status()
         success = status["database_loaded"] and status["database_size"] > 0
-        return {
+        result = {
             "success": success,
             "database_size": status["database_size"],
             "message": "Database loaded successfully" if success else "Database load failed",
         }
+        if coordinator.notable_enabled:
+            # plane-alert-db (notable aircraft) is refreshed along with it
+            await coordinator._async_load_notable_database()
+            result["plane_alert_db_size"] = coordinator.get_notable_database_status()["database_size"]
+        return result
     
     # Register services with the integration domain
     hass.services.async_register(

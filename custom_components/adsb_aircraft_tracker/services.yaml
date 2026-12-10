@@ -19,7 +19,7 @@ get_aircraft_details:
 
 load_military_database:
   name: Load Military Database
-  description: Manually load the military aircraft database from tar1090-db
+  description: Manually load the military aircraft database from tar1090-db (and plane-alert-db, when notable aircraft are turned on)
 
 install_sentences:
   name: Install Voice Sentences
@@ -57,6 +57,11 @@ snooze_alerts:
             - overhead
             - emergency
             - watchlist
+            - ems
+            - police
+            - government
+            - fire
+            - coastguard
     confirm:
       name: Tell the devices
       description: Send a short notification saying which alerts are off and until when.

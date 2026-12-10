@@ -1,6 +1,8 @@
 """Constants for ADSB Aircraft Tracker integration."""
 from datetime import timedelta
 
+from .notable import GROUP_NAMES, GROUPS as NOTABLE_GROUPS
+
 DOMAIN = "adsb_aircraft_tracker"
 
 # Single source of truth for the version, together with manifest.json.
@@ -16,6 +18,14 @@ MILITARY_DB_URL = (
 )
 MILITARY_DB_REFRESH_INTERVAL = timedelta(hours=24)
 
+# plane-alert-db (sdr-enthusiasts, ODbL 1.0): the police, air ambulance,
+# government, firefighting and coast guard groups (see notable.py). Downloaded
+# only when the user turns the option on, refreshed with the military database.
+PLANE_ALERT_DB_URL = (
+    "https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db"
+    "/main/plane-alert-db.csv"
+)
+
 # Entity ids suggested for NEW installs (keyed by sensor_type, which is also
 # each entity's translation_key). HA 2026.x otherwise prefixes the device
 # name ("ADSB Tracker (<host>)") into generated ids, which broke every README
@@ -29,6 +39,7 @@ SUGGESTED_OBJECT_IDS = {
     "military_details": "adsb_military_aircraft_details",
     "military_database_status": "adsb_military_database_status",
     "military_aircraft": "adsb_military_aircraft_present",
+    "notable_aircraft": "adsb_notable_aircraft",
 }
 
 # Configuration keys
@@ -59,8 +70,20 @@ CONF_WATCHLIST = "watchlist"
 CONF_WATCHLIST_TYPES = "watchlist_types"
 CONF_WATCHLIST_OPERATORS = "watchlist_operators"
 
+# Notable aircraft (plane-alert-db): off until the user turns this on, which
+# starts the download. Each group is then an alert kind of its own, with its
+# own on/off option, wording, quiet hours and snooze.
+CONF_NOTABLE_ENABLED = "notable_enabled"
+DEFAULT_NOTABLE_ENABLED = False
+# group -> option that turns its notifications on
+NOTABLE_ALERT_OPTIONS = {group: f"{group}_notifications" for group in NOTABLE_GROUPS}
+DEFAULT_NOTABLE_NOTIFICATIONS = False
+
+# The alert kinds that existed before the notable groups; they share the
+# first wording dialog
+CORE_ALERT_KINDS = ("military", "close_aircraft", "overhead", "emergency", "watchlist")
 # Every kind of alert, in the order they are listed in the dialogs
-ALERT_KINDS = ("military", "close_aircraft", "overhead", "emergency", "watchlist")
+ALERT_KINDS = CORE_ALERT_KINDS + NOTABLE_GROUPS
 # Plain names for messages about an alert kind ("Low aircraft alerts are off")
 ALERT_KIND_NAMES = {
     "military": "Military aircraft",
@@ -68,7 +91,13 @@ ALERT_KIND_NAMES = {
     "overhead": "Overhead",
     "emergency": "Emergency squawk",
     "watchlist": "Watched aircraft",
+    "ems": "Air ambulance",
+    "police": "Police aircraft",
+    "government": "Government aircraft",
+    "fire": "Firefighting aircraft",
+    "coastguard": "Coast guard aircraft",
 }
+assert set(ALERT_KIND_NAMES) == set(ALERT_KINDS) and set(NOTABLE_GROUPS) <= set(GROUP_NAMES)
 
 # Custom alert wording: alert kind -> (title option, message option).
 # Empty or unset means the built-in text.
@@ -87,7 +116,7 @@ DEFAULT_QUIET_ENABLED = False
 DEFAULT_QUIET_START = "22:00:00"
 DEFAULT_QUIET_END = "07:00:00"
 # Emergencies and the user's own watchlist come through unless they say otherwise
-DEFAULT_QUIET_ALERTS = ["military", "close_aircraft", "overhead"]
+DEFAULT_QUIET_ALERTS = ["military", "close_aircraft", "overhead", *NOTABLE_GROUPS]
 # How long the "Snooze" button on a notification silences that kind of alert;
 # 0 = no snooze button
 CONF_SNOOZE_MINUTES = "snooze_minutes"

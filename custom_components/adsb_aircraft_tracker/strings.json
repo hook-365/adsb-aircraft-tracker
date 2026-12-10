@@ -82,7 +82,7 @@
           "update_interval": "How frequently to refresh aircraft data, in seconds. Recommended: 10 seconds for balance of real-time data vs system performance. Range: 5-300 seconds.",
           "distance_limit": "Maximum tracking range, in {distance_unit}. Set to 0 for unlimited (all aircraft your feeder detects). Typical range: 50-200 miles or 80-320 km depending on your antenna setup.",
           "route_api_contact": "Email address or URL sent to adsb.im in the User-Agent of flight-route lookups. adsb.im is a one-person hobby service and asks callers to identify themselves. Leave empty to send only the project URL.",
-          "aircraft_photos": "Show a photo of each nearby or military aircraft from planespotters.net on the cards and in notifications. One small request per new airframe, cached for a day; photographer credit and a link to the photo page are included. The same contact is sent in the User-Agent."
+          "aircraft_photos": "Show a photo of each nearby, military or notable aircraft from planespotters.net on the cards and in notifications. One small request per new airframe, cached for a day; photographer credit and a link to the photo page are included. The same contact is sent in the User-Agent."
         }
       },
       "units": {
@@ -129,6 +129,26 @@
           "watchlist_operators": "Also alert for aircraft of these owners or operators, separated by commas, e.g. NASA, Air Force. An entry matches when it is part of the operator name the feeder reports, in any case. Needs a feeder that sends operators (readsb or tar1090 with the extended database). Leave empty for none."
         }
       },
+      "notable": {
+        "title": "Notable Aircraft",
+        "description": "Spot police, air ambulance, government, firefighting and coast guard aircraft. They are recognised by ICAO hex code from [plane-alert-db]({plane_alert_url}), a community list of about 4,000 such aircraft (ODbL), downloaded to your Home Assistant once a day. Nothing is guessed from callsigns or types.\n\nWith this on, every aircraft gets an `alert_category` and `alert_icon`, the cards show the icon, and the Notable Aircraft sensor lists what is in range. Each alert below then has its own wording, quiet hours and snooze, like the other alerts. New alerts start out silenced during quiet hours.\n\nAn aircraft that is also in the military database sends the military alert when that alert is on, not both.",
+        "data": {
+          "notable_enabled": "📥 Use plane-alert-db categories",
+          "ems_notifications": "🚑 Air ambulance alerts",
+          "police_notifications": "🚓 Police alerts",
+          "government_notifications": "🏛️ Government alerts",
+          "fire_notifications": "🔥 Firefighting alerts",
+          "coastguard_notifications": "⚓ Coast guard alerts"
+        },
+        "data_description": {
+          "notable_enabled": "Downloads the list (about 2.5 MB, once a day) and tags aircraft with their group. Off by default; with it off nothing is downloaded and the alerts below do nothing.",
+          "ems_notifications": "Air ambulances and medevac helicopters (plane-alert-db category Flying Doctors).",
+          "police_notifications": "Police helicopters and aircraft.",
+          "government_notifications": "Government and state aircraft. This is the broadest group: besides government fleets and heads of state it includes every aircraft plane-alert-db flags as government-operated, such as border patrol and survey aircraft.",
+          "fire_notifications": "Water bombers, air tankers and air attack aircraft.",
+          "coastguard_notifications": "Coast guard and search-and-rescue aircraft."
+        }
+      },
       "quiet_hours": {
         "title": "Quiet Hours & Snooze",
         "description": "Keep alerts from waking you up. During quiet hours the alerts you tick below send no notification. Each alert still fires its `adsb_aircraft_tracker_alert` event, so automations keep working.",
@@ -143,7 +163,7 @@
           "quiet_hours_enabled": "Turn quiet hours on or off without losing the times below.",
           "quiet_hours_start": "Local time the quiet hours begin.",
           "quiet_hours_end": "Local time they end. Earlier than the start means the next morning, e.g. 22:00 to 07:00.",
-          "quiet_hours_alerts": "Only the ticked alerts are silenced. Emergency squawks and your watched aircraft come through unless you tick them too.",
+          "quiet_hours_alerts": "Only the ticked alerts are silenced. Emergency squawks and your watched aircraft come through unless you tick them too. Untick a notable aircraft alert, such as air ambulance, to let it through at night.",
           "snooze_minutes": "Every alert notification has a Snooze button that silences that kind of alert for this many minutes (emergency squawks have none). 0 removes the button."
         }
       },
@@ -161,6 +181,26 @@
           "emergency_message": "🚨 Emergency alert message",
           "watchlist_title": "⭐ Watched aircraft alert title",
           "watchlist_message": "⭐ Watched aircraft alert message",
+          "reset_wording": "↩️ Restore built-in wording"
+        },
+        "data_description": {
+          "reset_wording": "Tick an alert and press Submit to put its title and message back to the built-in wording."
+        }
+      },
+      "notable_text": {
+        "title": "Alert Wording: Notable Aircraft",
+        "description": "Change the title and message of each notable aircraft alert. The fields start with the built-in wording; clear one to go back to it, or tick the alert under **Restore built-in wording** at the bottom. Put any of these in curly braces and they are filled in per aircraft; a line whose values are all unknown is left out.\n\n{alert_text_guide}",
+        "data": {
+          "ems_title": "🚑 Air ambulance alert title",
+          "ems_message": "🚑 Air ambulance alert message",
+          "police_title": "🚓 Police alert title",
+          "police_message": "🚓 Police alert message",
+          "government_title": "🏛️ Government alert title",
+          "government_message": "🏛️ Government alert message",
+          "fire_title": "🔥 Firefighting alert title",
+          "fire_message": "🔥 Firefighting alert message",
+          "coastguard_title": "⚓ Coast guard alert title",
+          "coastguard_message": "⚓ Coast guard alert message",
           "reset_wording": "↩️ Restore built-in wording"
         },
         "data_description": {
@@ -184,7 +224,12 @@
         "close_aircraft": "✈️ Close aircraft alert",
         "overhead": "⬆️ Overhead alert",
         "emergency": "🚨 Emergency alert",
-        "watchlist": "⭐ Watched aircraft alert"
+        "watchlist": "⭐ Watched aircraft alert",
+        "ems": "🚑 Air ambulance alert",
+        "police": "🚓 Police alert",
+        "government": "🏛️ Government alert",
+        "fire": "🔥 Firefighting alert",
+        "coastguard": "⚓ Coast guard alert"
       }
     }
   },

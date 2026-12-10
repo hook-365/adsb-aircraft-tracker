@@ -31,6 +31,9 @@ from .const import (
     CONF_QUIET_END,
     CONF_QUIET_ALERTS,
     CONF_SNOOZE_MINUTES,
+    NOTABLE_ALERT_OPTIONS,
+    NOTABLE_GROUPS,
+    DEFAULT_NOTABLE_NOTIFICATIONS,
     ALERT_KINDS,
     ALERT_KIND_NAMES,
     ALERT_TEXT_OPTIONS,
@@ -50,7 +53,7 @@ from .const import (
     DEFAULT_OVERHEAD_MAX_ALTITUDE,
     DEFAULT_UPDATE_INTERVAL,
 )
-from . import alert_text, quiet, watchlist
+from . import alert_text, notable, quiet, watchlist
 from .coordinator import ADSBDataUpdateCoordinator
 from .geo import distance_and_bearing, min_ground_distance_ahead, zenith_angle
 from .tts_format import heading_to_cardinal
@@ -63,6 +66,18 @@ OVERHEAD_RENOTIFY_SECONDS = 300
 # has been out of range for this long, so one flickering at the edge of
 # reception alerts once.
 WATCHLIST_RENOTIFY_SECONDS = 900
+# The same for a police, air ambulance, government, firefighting or coast
+# guard aircraft
+NOTABLE_RENOTIFY_SECONDS = 900
+
+# Notification icon and color for each notable group
+NOTABLE_STYLE = {
+    "ems": ("mdi:ambulance", "red"),
+    "police": ("mdi:police-badge", "blue"),
+    "government": ("mdi:bank", "purple"),
+    "fire": ("mdi:fire", "#ff6d00"),
+    "coastguard": ("mdi:anchor", "teal"),
+}
 
 # hass.data key: entry id -> {alert kind -> time (UTC) the snooze ends}. Kept
 # outside the entry's own data so a snooze survives the reload that follows
@@ -98,6 +113,8 @@ class ADSBNotificationManager:
         self._overhead_last_seen: dict[str, float] = {}
         # hex -> monotonic time a watched aircraft was last in range
         self._watchlist_last_seen: dict[str, float] = {}
+        # hex -> monotonic time a notable aircraft was last in range
+        self._notable_last_seen: dict[str, float] = {}
 
     @property
     def notification_devices(self) -> list[str]:
@@ -223,6 +240,17 @@ class ADSBNotificationManager:
         )
 
     @property
+    def notable_alert_groups(self) -> frozenset[str]:
+        """The notable groups whose alert is on; empty when the feature is off."""
+        if not self.coordinator.notable_enabled:
+            return frozenset()
+        options = self.config_entry.options
+        return frozenset(
+            group for group, key in NOTABLE_ALERT_OPTIONS.items()
+            if options.get(key, DEFAULT_NOTABLE_NOTIFICATIONS)
+        )
+
+    @property
     def snooze_minutes(self) -> int:
         """How long the Snooze button silences an alert kind; 0 = no button."""
         value = self.config_entry.options.get(CONF_SNOOZE_MINUTES)
@@ -309,6 +337,11 @@ class ADSBNotificationManager:
 
         if confirm and kinds:
             names = [ALERT_KIND_NAMES[kind] for kind in kinds]
+            if set(NOTABLE_GROUPS) <= set(kinds):
+                # All five groups at once ("snooze everything"): one name
+                names = [
+                    ALERT_KIND_NAMES[kind] for kind in kinds if kind not in NOTABLE_GROUPS
+                ] + ["Notable aircraft"]
             listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
             await self._async_call_notify({
                 "title": title,
@@ -346,6 +379,8 @@ class ADSBNotificationManager:
             "heading": heading_to_cardinal(aircraft.get("heading")) or "",
             "trend": "↗️" if vrate > 500 else "↘️" if vrate < -500 else "→",
             "emoji": "✈️",
+            "group": notable.GROUP_NAMES.get(aircraft.get("alert_category"), "")
+            if aircraft.get("alert_category") in NOTABLE_GROUPS else "",
             "angle": "",
             "where": "",
             "squawk": aircraft.get("squawk") or "",
@@ -407,6 +442,13 @@ class ADSBNotificationManager:
             checks.append(("watchlist", self._check_watchlist, (aircraft_list, watched)))
         else:
             self._watchlist_last_seen = {}
+
+        # Police, air ambulance, government, firefighting, coast guard
+        groups = self.notable_alert_groups
+        if groups:
+            checks.append(("notable aircraft", self._check_notable, (aircraft_list, groups)))
+        else:
+            self._notable_last_seen = {}
 
         for name, check, args in checks:
             try:
@@ -578,6 +620,77 @@ class ADSBNotificationManager:
             if now_ts - seen <= WATCHLIST_RENOTIFY_SECONDS
         }
 
+    async def _check_notable(
+        self, aircraft_list: list[dict[str, Any]], groups: frozenset[str]
+    ) -> None:
+        """Notify when an aircraft of an enabled notable group comes into range.
+
+        Once per visit, like the watchlist. An aircraft that is also in the
+        military database is left to the military alert when that is on
+        (which then names the group), so it is announced once, not twice.
+        """
+        now_ts = time.monotonic()
+        military_on = self.military_notifications_enabled
+        for plane in aircraft_list or []:
+            hex_code = plane.get("hex")
+            group = plane.get("alert_category")
+            if not hex_code or group not in groups:
+                continue
+            last = self._notable_last_seen.get(hex_code)
+            self._notable_last_seen[hex_code] = now_ts
+            if last is not None:
+                continue
+            if military_on and self.coordinator.is_military(hex_code):
+                continue
+            await self._send_notable_notification(plane, group)
+
+        self._notable_last_seen = {
+            hex_code: seen
+            for hex_code, seen in self._notable_last_seen.items()
+            if now_ts - seen <= NOTABLE_RENOTIFY_SECONDS
+        }
+
+    async def _send_notable_notification(self, aircraft: dict[str, Any], group: str) -> None:
+        """Send the alert for a police, air ambulance, ... aircraft."""
+        emoji = notable.GROUP_ICONS[group]
+        tail = aircraft.get("tail") or "Unknown"
+        flight = (aircraft.get("flight") or "").strip()
+        identifier = flight or (tail if tail != "Unknown" else (aircraft.get("hex") or "").upper())
+        units = self.coordinator.units
+        description = aircraft.get("description") or "Unknown aircraft"
+        vrate = aircraft.get("vertical_rate_fpm") or 0
+        trend = "↗️" if vrate > 500 else "↘️" if vrate < -500 else "→"
+
+        message = (
+            f"{emoji} {identifier} at {units.altitude_text(aircraft.get('altitude_ft') or 0)}"
+            f"{units.altitude_label} {trend}"
+        )
+        # No position yet (Mode S only): leave the distance out
+        if aircraft.get("distance_mi"):
+            message += f" {units.format_distance(aircraft['distance_mi'])} away"
+        message += (
+            f"\n{description} • {units.speed_text(aircraft.get('speed_kts') or 0)}{units.speed_label}"
+        )
+        if tail not in ("Unknown", identifier):
+            message += f"\nTail: {tail}"
+        operator = aircraft.get("operator")
+        if operator and operator != "Unknown":
+            message += f"\nOperator: {operator}"
+
+        title, message = self._alert_text(
+            group, alert_text.NOTABLE_TITLES[group], message, aircraft, emoji=emoji
+        )
+        icon, color = NOTABLE_STYLE[group]
+        await self._send_notification(
+            title=title,
+            message=message,
+            kind=group,
+            notification_icon=icon,
+            color=color,
+            image=aircraft.get("photo_large"),
+            aircraft=aircraft,
+        )
+
     async def _send_military_notification(self, aircraft: dict[str, Any]) -> None:
         """Send military aircraft notification."""
         tail = aircraft.get("tail", "Unknown")
@@ -603,7 +716,12 @@ class ADSBNotificationManager:
         
         if flight:
             message += f"\nCallsign: {flight}"
-            
+
+        # Also in one of the notable groups (a coast guard aircraft, say)
+        group = aircraft.get("alert_category")
+        if group in NOTABLE_GROUPS:
+            message += f"\nCategory: {notable.GROUP_NAMES[group]}"
+
         if reasons:
             message += f"\nDetected by: {', '.join(reasons)}"
         
@@ -849,6 +967,7 @@ class ADSBNotificationManager:
             "route_origin": plane.get("route_origin"),
             "route_destination": plane.get("route_destination"),
             "photo": plane.get("photo_large"),
+            "alert_category": plane.get("alert_category"),
         }
         data.update(extra or {})
         self.hass.bus.async_fire(EVENT_ALERT, data)

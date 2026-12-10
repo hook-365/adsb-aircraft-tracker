@@ -55,7 +55,13 @@ from .const import (
     DEFAULT_SNOOZE_MINUTES,
     MAX_SNOOZE_MINUTES,
     ALERT_KINDS,
+    CORE_ALERT_KINDS,
     ALERT_TEXT_OPTIONS,
+    CONF_NOTABLE_ENABLED,
+    DEFAULT_NOTABLE_ENABLED,
+    DEFAULT_NOTABLE_NOTIFICATIONS,
+    NOTABLE_ALERT_OPTIONS,
+    NOTABLE_GROUPS,
     CONF_ROUTE_API_CONTACT,
     CONF_AIRCRAFT_PHOTOS,
     CONF_UNITS,
@@ -469,6 +475,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 return await self.async_step_alert_text()
             if user_input.get("config_area") == "quiet":
                 return await self.async_step_quiet_hours()
+            if user_input.get("config_area") == "notable":
+                return await self.async_step_notable()
+            if user_input.get("config_area") == "notable_text":
+                return await self.async_step_notable_text()
             return await self.async_step_notifications_settings()
 
         schema = vol.Schema({
@@ -476,8 +486,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 "basic": "📊 Basic Settings (connection, updates, range)",
                 "units": "📐 Units (aeronautical, imperial or metric)",
                 "notifications": "🔔 Notifications & Alerts",
+                "notable": "🚑 Notable Aircraft (police, air ambulance, fire, coast guard, government)",
                 "quiet": "🌙 Quiet Hours & Snooze",
                 "text": "✏️ Alert Wording (your own titles and messages)",
+                "notable_text": "✏️ Alert Wording: notable aircraft",
             })
         })
 
@@ -694,6 +706,45 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             },
         )
 
+    async def async_step_notable(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Notable aircraft from plane-alert-db: the download, and an alert per group."""
+        current_options = self.config_entry.options
+
+        if user_input is not None:
+            data = {**current_options, **user_input}
+            # Turned on for the first time with quiet hours already saved:
+            # the new alerts join the quiet list, as they do by default.
+            # Later the list is the user's own and is left alone.
+            if (
+                user_input.get(CONF_NOTABLE_ENABLED)
+                and CONF_NOTABLE_ENABLED not in current_options
+                and CONF_QUIET_ALERTS in current_options
+            ):
+                quiet_alerts = list(current_options[CONF_QUIET_ALERTS])
+                quiet_alerts += [g for g in NOTABLE_GROUPS if g not in quiet_alerts]
+                data[CONF_QUIET_ALERTS] = quiet_alerts
+            return self.async_create_entry(title="", data=data)
+
+        fields: dict[Any, Any] = {
+            vol.Optional(
+                CONF_NOTABLE_ENABLED,
+                default=current_options.get(CONF_NOTABLE_ENABLED, DEFAULT_NOTABLE_ENABLED),
+            ): bool,
+        }
+        for key in NOTABLE_ALERT_OPTIONS.values():
+            fields[vol.Optional(
+                key, default=current_options.get(key, DEFAULT_NOTABLE_NOTIFICATIONS)
+            )] = bool
+        return self.async_show_form(
+            step_id="notable",
+            data_schema=vol.Schema(fields),
+            description_placeholders={
+                "plane_alert_url": "https://github.com/sdr-enthusiasts/plane-alert-db"
+            },
+        )
+
     async def async_step_quiet_hours(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -745,9 +796,22 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_alert_text(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Custom title and message for each kind of alert."""
-        keys = [key for pair in ALERT_TEXT_OPTIONS.values() for key in pair]
-        defaults = _alert_text_defaults()
+        """Custom title and message for each of the original alert kinds."""
+        return await self._async_alert_text_step("alert_text", CORE_ALERT_KINDS, user_input)
+
+    async def async_step_notable_text(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Custom title and message for each notable aircraft group."""
+        return await self._async_alert_text_step("notable_text", NOTABLE_GROUPS, user_input)
+
+    async def _async_alert_text_step(
+        self, step_id: str, kinds: tuple[str, ...], user_input: dict[str, Any] | None
+    ) -> FlowResult:
+        """One wording dialog: title and message for the given alert kinds."""
+        options = {kind: ALERT_TEXT_OPTIONS[kind] for kind in kinds}
+        keys = [key for pair in options.values() for key in pair]
+        defaults = {key: text for key, text in _alert_text_defaults().items() if key in keys}
 
         if user_input is not None:
             # A cleared field is left out of user_input; store it as empty so
@@ -756,7 +820,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             # Alerts ticked under "Restore built-in wording" lose their custom
             # text whatever is still in their fields
             for kind in user_input.get(CONF_RESET_WORDING) or []:
-                for key in ALERT_TEXT_OPTIONS.get(kind, ()):
+                for key in options.get(kind, ()):
                     texts[key] = ""
             # Wording left as pre-filled is stored as "built-in", which keeps
             # following the built-in text if a later release changes it
@@ -770,7 +834,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
 
         current_options = self.config_entry.options
         fields: dict[Any, Any] = {}
-        for title_key, message_key in ALERT_TEXT_OPTIONS.values():
+        for title_key, message_key in options.values():
             fields[vol.Optional(
                 title_key, description={"suggested_value": current_options.get(title_key) or defaults[title_key]}
             )] = str
@@ -781,7 +845,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         # checkboxes applied on submit. Never stored: not one of `keys`.
         fields[vol.Optional(CONF_RESET_WORDING)] = SelectSelector(
             SelectSelectorConfig(
-                options=list(ALERT_TEXT_OPTIONS),
+                options=list(options),
                 multiple=True,
                 mode=SelectSelectorMode.LIST,
                 translation_key="alert_kinds",
@@ -789,7 +853,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         )
 
         return self.async_show_form(
-            step_id="alert_text",
+            step_id=step_id,
             data_schema=vol.Schema(fields),
             description_placeholders={"alert_text_guide": _alert_text_guide()},
         )

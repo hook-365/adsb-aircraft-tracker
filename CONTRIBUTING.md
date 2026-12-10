@@ -68,6 +68,7 @@ When reporting issues, please include:
 - **Military Database**: The integration uses the tar1090-db from Mictronics
 - **Detection Logic**: Database-only approach for accuracy
 - **No Pattern Matching**: Intentionally removed to prevent false positives
+- **Notable Aircraft** (police, air ambulance, government, firefighting, coast guard): hex-code matches against [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), parsed in `notable.py`. It is ODbL-licensed: download it at runtime, never commit a copy to this repository
 
 ## Code of Conduct
 

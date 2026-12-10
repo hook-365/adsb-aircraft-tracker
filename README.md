@@ -11,6 +11,15 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 ## What's New
 
+**1.12.0 — Notable aircraft: police, air ambulance, government, firefighting
+and coast guard.** Turn it on in **CONFIGURE → Notable Aircraft** and the
+integration recognises these aircraft by ICAO hex code from
+[plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db). Each
+group has its own alert, wording, quiet hours and snooze, the cards show an
+icon next to the aircraft, and a new sensor lists what is in range. Off by
+default. See [Notable aircraft](#notable-aircraft). Thanks to
+[@vblimits](https://github.com/vblimits) for the idea and the groundwork.
+
 **1.11.0 — Quiet hours, snooze, alert events and a wider watchlist.**
 - **Quiet hours.** Pick a start and end time and which alerts stay silent in
   between, in **CONFIGURE → Quiet Hours & Snooze**. Emergency squawks and
@@ -88,6 +97,10 @@ offers you the update, so you can see what changed before you install it.
 - Registration and aircraft type filled in from the tar1090-db database when the feeder doesn't send them (PiAware/dump1090-fa, bridges)
 - Flight route (origin/destination) for every aircraft with a callsign, as sensor attributes
 - Works with any readsb-style `aircraft.json` source (tar1090, readsb, dump1090-fa/SkyAware, or bridges from other receivers); the data path is auto-detected
+
+🚓 **Notable Aircraft** (optional)
+- Police, air ambulance, government, firefighting and coast guard aircraft, recognised by ICAO hex code from [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)
+- An alert per group, a category and icon on every aircraft, and a sensor listing the ones in range
 
 📱 **Smart Notifications**
 - Mobile app notifications for specific aircraft types, to one phone, several, or a notify group
@@ -187,9 +200,10 @@ After initial setup, click **CONFIGURE** on your integration to access advanced 
 - **External URL**: website an alert opens when tapped. Defaults to your feeder. Put `{hex}`, `{flight}` or `{registration}` in it to open that aircraft, e.g. `https://my-tar1090/?icao={hex}`
 - **Overhead alerts** (default off), **Overhead angle** (default 15°) and **Overhead maximum altitude** (default no limit):: see [Overhead](#overhead)
 - **Watched Aircraft** (default empty): your own list of tail numbers, ICAO hex codes or callsigns to be alerted about; see [Watched aircraft](#watched-aircraft)
+- **Notable Aircraft** (default off): police, air ambulance, government, firefighting and coast guard aircraft, with an alert per group; see [Notable aircraft](#notable-aircraft)
 - **Update Interval**: Adjust data refresh frequency
 - **Distance Limit**: Set maximum tracking range
-- **Aircraft photos** (default on): look up a photo of each nearby or military airframe on [planespotters.net](https://www.planespotters.net) for the cards and notifications. One request per newly seen airframe, nearest five plus military only, cached 24 hours either way; photographer credit and a link to the photo page are shown, as their API terms ask. The route lookup contact below is sent in the User-Agent here too.
+- **Aircraft photos** (default on): look up a photo of each nearby, military or notable airframe on [planespotters.net](https://www.planespotters.net) for the cards and notifications. One request per newly seen airframe, nearest five plus military only, cached 24 hours either way; photographer credit and a link to the photo page are shown, as their API terms ask. The route lookup contact below is sent in the User-Agent here too.
 - **Route lookup contact** (optional): email or URL sent to [adsb.im](https://adsb.im) in the User-Agent of flight-route lookups (`adsb-aircraft-tracker/<version> (+repo; contact)`). adsb.im is a one-person hobby service and asks callers to identify themselves; empty sends only the project URL.
 
 ## Dashboard Cards
@@ -200,10 +214,10 @@ The integration ships four dashboard cards. There's nothing to install: they loa
 
 | Card | Shows |
 |------|-------|
-| **ADSB Aircraft Tracker** (`custom:adsb-aircraft-tracker-card`) | The nearest 1–5 aircraft: callsign, tail, route, distance, altitude, speed, with a military flag |
-| **ADSB Closest Aircraft** (`custom:adsb-closest-aircraft-card`) | The closest aircraft in detail: photo, type, operator, route with city names, distance, altitude with climb/descent, speed, heading, emergency squawks |
+| **ADSB Aircraft Tracker** (`custom:adsb-aircraft-tracker-card`) | The nearest 1–5 aircraft: callsign, tail, route, distance, altitude, speed, with a military flag and an icon next to military and [notable](#notable-aircraft) aircraft |
+| **ADSB Closest Aircraft** (`custom:adsb-closest-aircraft-card`) | The closest aircraft in detail: photo, type, operator, route with city names, distance, altitude with climb/descent, speed, heading, emergency squawks, and the aircraft's category when it has one |
 | **ADSB Military Alert** (`custom:adsb-military-card`) | A green "all clear", or a red alert listing each military aircraft detected |
-| **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance, military count and military-database health |
+| **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance, military count and military-database health; notable aircraft count and database when that option is on |
 
 Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap any card or row for details.
 
@@ -376,6 +390,14 @@ The integration creates the following entities:
 - **Attributes**: Database health, last update time, load status
 - **Use**: Monitor military detection database
 
+#### `sensor.adsb_notable_aircraft`
+- Only exists while **Notable Aircraft** is turned on in the options
+- **Value**: number of police, air ambulance, government, firefighting and coast guard aircraft in range
+- **Attributes**: a count per group (`ems`, `police`, `government`, `fire`, `coastguard`), `aircraft` (a list with each aircraft's `alert_category`, `alert_icon`, `category_name`, whether it is also `military`, and the usual details), and the state of the plane-alert-db download (`database_loaded`, `database_size`, `database_groups`, `database_updated`)
+- **Use**: show or count notable aircraft, e.g. `{{ state_attr('sensor.adsb_notable_aircraft', 'police') }}`
+
+Every aircraft in the other sensors also carries `alert_category` (`military`, `ems`, `police`, `government`, `fire`, `coastguard` or empty) and `alert_icon` (🪖 🚑 🚓 🏛️ 🔥 ⚓). Without the Notable Aircraft option only `military` is ever set.
+
 ### Binary Sensors
 
 #### `binary_sensor.adsb_military_aircraft_present`
@@ -401,7 +423,8 @@ data:
 # Install voice assistant sentence triggers
 service: adsb_aircraft_tracker.install_sentences
 
-# Force a fresh military database download
+# Force a fresh military database download (and plane-alert-db, when
+# notable aircraft are turned on)
 service: adsb_aircraft_tracker.load_military_database
 
 # Silence alert notifications for a while (see "Quiet hours and snooze")
@@ -482,11 +505,34 @@ Two more fields catch aircraft you can't list one by one:
 
 A common type or a big airline alerts for every one of them, once per visit each. Start narrow.
 
+### Notable aircraft
+
+Police, air ambulance, government, firefighting and coast guard aircraft. Off by default; turn it on under **CONFIGURE → Notable Aircraft**.
+
+| | Group | `alert_category` | What is in it |
+|---|---|---|---|
+| 🚑 | Air ambulance | `ems` | air ambulances and medevac helicopters |
+| 🚓 | Police | `police` | police helicopters and aircraft |
+| 🏛️ | Government | `government` | government and state aircraft, heads of state |
+| 🔥 | Firefighting | `fire` | water bombers, air tankers, air attack |
+| ⚓ | Coast guard | `coastguard` | coast guard and search and rescue |
+
+How it works:
+- The aircraft come from [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), a community-maintained list (about 4,000 aircraft in these groups). An aircraft is in a group only when its ICAO hex code is on that list. Nothing is guessed from callsigns or types, the same rule as military detection.
+- The list (about 2.5 MB) is downloaded to your Home Assistant when you turn the option on and once a day after that. Nothing is downloaded while the option is off.
+- **Use plane-alert-db categories** turns on the download, the `alert_category` / `alert_icon` attributes, the icons on the cards and [`sensor.adsb_notable_aircraft`](#sensoradsb_notable_aircraft). The five switches below it turn on the alert for each group, so you can have the icons without any alerts.
+- Each group is an alert of its own: its own title and message under **CONFIGURE → Alert Wording: notable aircraft**, its own tick in [quiet hours](#quiet-hours-and-snooze), its own Snooze button and its own `kind` in the [alert event](#alert-events).
+- Each aircraft alerts once per visit: not again until it has been out of range for 15 minutes.
+- An aircraft that is also in the military database (many coast guard aircraft are) sends the military alert when that alert is on, with a `Category:` line naming the group. It never sends both.
+- When the feeder sends no operator or type for a listed aircraft, plane-alert-db's are used.
+- Government is the broadest group. Besides government fleets and heads of state it holds everything plane-alert-db flags as government-operated, such as border patrol and survey aircraft.
+- Military detection is unchanged and keeps using its own database.
+
 ### Quiet hours and snooze
 
 Go to **CONFIGURE → Quiet Hours & Snooze**.
 
-**Quiet hours** silence the alerts you tick between two times of day, e.g. 22:00 to 07:00 (the end may be the next morning). By default military, low aircraft and overhead alerts go quiet, and emergency squawks and your watched aircraft still come through. Quiet hours are off until you turn them on.
+**Quiet hours** silence the alerts you tick between two times of day, e.g. 22:00 to 07:00 (the end may be the next morning). By default military, low aircraft, overhead and the [notable aircraft](#notable-aircraft) alerts go quiet, and emergency squawks and your watched aircraft still come through. Quiet hours are off until you turn them on.
 
 **Snooze**: every alert notification has a **🔕 Snooze 1 h** button. It silences that kind of alert only, so snoozing the low-aircraft alerts during a busy afternoon does not hide a military one. Every configured device gets a short note saying what is off and until when. Change the time under **Snooze time**; 0 removes the button. Emergency squawk alerts have no snooze button.
 
@@ -501,10 +547,11 @@ Every alert also fires an `adsb_aircraft_tracker_alert` event, so automations ca
 
 | Field | Content |
 |-------|---------|
-| `kind` | `military`, `close_aircraft`, `overhead`, `emergency` or `watchlist` |
+| `kind` | `military`, `close_aircraft`, `overhead`, `emergency`, `watchlist`, or a [notable aircraft](#notable-aircraft) group: `ems`, `police`, `government`, `fire`, `coastguard` |
 | `title`, `message` | the notification text, with your own wording if you set one |
 | `notified` | `true` when a notification was sent |
 | `muted_by` | `quiet_hours` or `snooze` when it was silenced, otherwise empty |
+| `alert_category` | the aircraft's category, whatever the kind of alert: `military`, one of the notable groups, or empty |
 | `matched` | watchlist alerts only: `hex`, `tail`, `flight`, `type` or `operator` |
 | `hex`, `tail`, `flight`, `aircraft_type`, `description`, `operator` | the aircraft |
 | `altitude_ft`, `speed_kts`, `vertical_rate_fpm`, `squawk` | flight data, always in feet and knots |
@@ -517,7 +564,7 @@ Values that are not known are empty.
 
 ### Your own wording
 
-Every alert has a built-in title and message. To change them, go to **CONFIGURE → Alert Wording** and edit the title and/or message of the alerts you want to reword.
+Every alert has a built-in title and message. To change them, go to **CONFIGURE → Alert Wording** and edit the title and/or message of the alerts you want to reword. The [notable aircraft](#notable-aircraft) alerts have a page of their own, **CONFIGURE → Alert Wording: notable aircraft**.
 
 Put these in curly braces and they are filled in for each aircraft:
 
@@ -537,7 +584,8 @@ Put these in curly braces and they are filled in for each aircraft:
 | `{direction}` | where it is from home, e.g. northwest |
 | `{heading}` | where it is going, e.g. south |
 | `{trend}` | ↗️ climbing, ↘️ descending, → level |
-| `{emoji}` | icon for the alert or aircraft (🚁 🛫 🛬 🛩️ ✈️ 🪖 ⬆️ ⚠️ ⭐) |
+| `{emoji}` | icon for the alert or aircraft (🚁 🛫 🛬 🛩️ ✈️ 🪖 ⬆️ ⚠️ ⭐ 🚑 🚓 🏛️ 🔥 ⚓) |
+| `{group}` | Air ambulance, Police, Government, Firefighting or Coast guard (notable aircraft) |
 | `{angle}` | degrees from straight up (overhead alert) |
 | `{where}` | e.g. "13° from straight up" (overhead alert) |
 | `{squawk}` | squawk code (emergency alert) |
@@ -980,6 +1028,7 @@ cards:
 ### Database Issues
 - Check `sensor.adsb_military_database_status` for database health
 - Use the `load_military_database` service to force a fresh database download
+- Notable aircraft: `sensor.adsb_notable_aircraft` shows `database_loaded`, `database_size` and `database_updated` for plane-alert-db; the same service reloads it
 - The database also refreshes automatically every 24 hours
 
 ## Credits
@@ -987,6 +1036,7 @@ cards:
 This integration uses the following open-source databases and APIs:
 
 - **[tar1090-db](https://github.com/Mictronics/readsb-protobuf)** by Mictronics - Military aircraft database with 16,896+ verified military aircraft ICAO hex codes
+- **[plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)** by sdr-enthusiasts and its contributors - the police, air ambulance, government, firefighting and coast guard aircraft behind the optional notable-aircraft groups. Made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/); the integration downloads it to your Home Assistant at runtime and does not redistribute it
 - **ICAO Aircraft Types Database** - Comprehensive aircraft type information for 85,000+ aircraft models
 - **[adsb.im](https://adsb.im)** - Flight route API for origin/destination airport lookups
 

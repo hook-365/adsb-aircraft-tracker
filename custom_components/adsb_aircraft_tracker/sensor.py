@@ -8,10 +8,12 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from . import notable
 from .const import DOMAIN, INTEGRATION_VERSION, SUGGESTED_OBJECT_IDS
 from .coordinator import ADSBDataUpdateCoordinator
 
@@ -33,7 +35,19 @@ async def async_setup_entry(
         ADSBMilitaryDetailsSensor(coordinator, config_entry),  # Always enabled
         ADSBMilitaryDatabaseStatusSensor(coordinator, config_entry),  # Database monitoring
     ]
-    
+
+    # Notable aircraft (plane-alert-db) is opt-in: its sensor exists only
+    # while the option is on, and is removed again when it is turned off
+    if coordinator.notable_enabled:
+        entities.append(ADSBNotableAircraftSensor(coordinator, config_entry))
+    else:
+        registry = er.async_get(hass)
+        stale = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{config_entry.entry_id}_notable_aircraft"
+        )
+        if stale:
+            registry.async_remove(stale)
+
     async_add_entities(entities)
 
 
@@ -125,6 +139,8 @@ class ADSBClosestAircraftSensor(ADSBSensorBase):
             "route_origin_name": aircraft.get("route_origin_name"),
             "route_destination": aircraft.get("route_destination"),
             "route_destination_name": aircraft.get("route_destination_name"),
+            "alert_category": aircraft.get("alert_category"),
+            "alert_icon": aircraft.get("alert_icon"),
             "photo_thumbnail": aircraft.get("photo_thumbnail"),
             "photo_large": aircraft.get("photo_large"),
             "photo_link": aircraft.get("photo_link"),
@@ -204,6 +220,8 @@ class ADSBTopAircraftSensor(ADSBSensorBase):
                 "route_origin_name": aircraft.get("route_origin_name"),
                 "route_destination": aircraft.get("route_destination"),
                 "route_destination_name": aircraft.get("route_destination_name"),
+                "alert_category": aircraft.get("alert_category"),
+                "alert_icon": aircraft.get("alert_icon"),
                 "photo_thumbnail": aircraft.get("photo_thumbnail"),
                 "photo_large": aircraft.get("photo_large"),
                 "photo_link": aircraft.get("photo_link"),
@@ -278,6 +296,8 @@ class ADSBMilitaryDetailsSensor(ADSBSensorBase):
                     "operator": aircraft.get("operator", ""),
                     "squawk": aircraft.get("squawk", ""),
                     "detection_reasons": aircraft.get("_detection_reasons", []),
+                    "alert_category": aircraft.get("alert_category"),
+                    "alert_icon": aircraft.get("alert_icon"),
                     "photo_thumbnail": aircraft.get("photo_thumbnail"),
                     "photo_large": aircraft.get("photo_large"),
                     "photo_link": aircraft.get("photo_link"),
@@ -288,6 +308,76 @@ class ADSBMilitaryDetailsSensor(ADSBSensorBase):
             attributes["summary"] = f"No military aircraft detected out of {len(aircraft_list)} scanned"
             
         return attributes
+
+
+class ADSBNotableAircraftSensor(ADSBSensorBase):
+    """Police, air ambulance, government, firefighting and coast guard aircraft in range."""
+
+    # Per-aircraft list: same recorder concern as the all-aircraft sensor
+    _unrecorded_attributes = frozenset({MATCH_ALL})
+
+    def __init__(
+        self,
+        coordinator: ADSBDataUpdateCoordinator,
+        config_entry: ConfigEntry
+    ) -> None:
+        """Initialize notable aircraft sensor."""
+        super().__init__(coordinator, config_entry, "notable_aircraft")
+        self._attr_name = "ADSB Notable Aircraft"
+        self._attr_icon = "mdi:airplane-search"
+        self._attr_native_unit_of_measurement = "aircraft"
+
+    def _notable(self) -> list[dict[str, Any]]:
+        if not self.coordinator.data:
+            return []
+        return self.coordinator.notable_aircraft(self.coordinator.data.get("aircraft"))
+
+    @property
+    def native_value(self) -> int:
+        """Return how many notable aircraft are in range."""
+        return len(self._notable())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the count per group, the aircraft, and the database status."""
+        aircraft_list = self._notable()
+        counts = dict.fromkeys(notable.GROUPS, 0)
+        for aircraft in aircraft_list:
+            counts[aircraft["alert_category"]] += 1
+        status = self.coordinator.get_notable_database_status()
+        return {
+            **counts,
+            "aircraft": [
+                {
+                    "hex": aircraft.get("hex"),
+                    "tail": aircraft.get("tail", "Unknown"),
+                    "flight": aircraft.get("flight") or "",
+                    "alert_category": aircraft.get("alert_category"),
+                    "alert_icon": aircraft.get("alert_icon"),
+                    "category_name": notable.GROUP_NAMES.get(aircraft.get("alert_category")),
+                    "military": self.coordinator.is_military(aircraft.get("hex")),
+                    "distance_mi": aircraft.get("distance_mi"),
+                    "distance_display": self.coordinator.format_distance(aircraft.get("distance_mi")),
+                    "altitude_ft": aircraft.get("altitude_ft"),
+                    "speed_kts": aircraft.get("speed_kts"),
+                    "altitude_display": self.coordinator.format_altitude(aircraft.get("altitude_ft")),
+                    "speed_display": self.coordinator.format_speed(aircraft.get("speed_kts")),
+                    "aircraft_type": aircraft.get("aircraft_type"),
+                    "description": aircraft.get("description"),
+                    "operator": aircraft.get("operator"),
+                    "photo_thumbnail": aircraft.get("photo_thumbnail"),
+                    "photo_large": aircraft.get("photo_large"),
+                    "photo_link": aircraft.get("photo_link"),
+                    "photo_photographer": aircraft.get("photo_photographer"),
+                }
+                for aircraft in aircraft_list
+            ],
+            "database_loaded": status["database_loaded"],
+            "database_size": status["database_size"],
+            "database_groups": status["groups"],
+            "database_updated": status["last_updated"],
+            "source": "plane-alert-db (sdr-enthusiasts)",
+        }
 
 
 class ADSBAllAircraftSensor(ADSBSensorBase):
@@ -373,6 +463,8 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
                 "route_origin_name": aircraft.get("route_origin_name"),
                 "route_destination": aircraft.get("route_destination"),
                 "route_destination_name": aircraft.get("route_destination_name"),
+                "alert_category": aircraft.get("alert_category"),
+                "alert_icon": aircraft.get("alert_icon"),
                 "photo_thumbnail": aircraft.get("photo_thumbnail"),
                 "photo_large": aircraft.get("photo_large"),
                 "photo_link": aircraft.get("photo_link"),
