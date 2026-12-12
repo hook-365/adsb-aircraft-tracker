@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-11
+
 ### Changed
 - **Military and notable aircraft now lead the nearest-aircraft card.** A
   police helicopter or air ambulance further out than the five nearest
@@ -308,7 +310,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.12.1...HEAD
+[1.12.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.12.1
 [1.12.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.12.0
 [1.11.2]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.11.2
 [1.11.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.11.1
