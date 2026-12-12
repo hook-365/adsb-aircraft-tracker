@@ -227,9 +227,10 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
   static watch = ["top_aircraft", "all_aircraft", "military_aircraft"];
   static extraSchema = [
     { name: "count", default: 5, selector: { number: { min: 1, max: 5, mode: "slider" } } },
+    { name: "notable_first", default: true, selector: { boolean: {} } },
     PHOTO_SCHEMA(PHOTO_THUMB_OPTIONS),
   ];
-  static extraLabels = { count: "Aircraft to show", photos: "Photos" };
+  static extraLabels = { count: "Aircraft to show", notable_first: "Military and notable aircraft first", photos: "Photos" };
   static style = `
     .summary { display: flex; gap: 10px; align-items: center; color: var(--secondary-text-color); font-size: 0.9em; }
     .mil { display: inline-flex; align-items: center; gap: 4px; color: var(--error-color); font-weight: 600; }
@@ -247,7 +248,7 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
   `;
 
   static getStubConfig(hass) {
-    return { ...super.getStubConfig(hass), count: 5, photos: "thumbnail" };
+    return { ...super.getStubConfig(hass), count: 5, notable_first: true, photos: "thumbnail" };
   }
 
   getCardSize() {
@@ -259,10 +260,28 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
     const all = this._state("all_aircraft");
     const count = Math.max(1, Math.min(Number(this._config.count) || 5, 5));
     const photos = photoMode(this._config, "thumbnail") === "thumbnail";
-    const rows = [];
-    for (let i = 1; i <= count; i++) {
+    const nearest = [];
+    for (let i = 1; i <= 5; i++) {
       const a = top?.attributes?.[`aircraft_${i}`];
       if (!a) break;
+      nearest.push(a);
+    }
+    // Military and notable aircraft lead the list (nearest of them first),
+    // even when they are further out than the nearest five; the rest of the
+    // rows are the nearest other aircraft. Off with notable_first: false.
+    let flagged = [];
+    if (this._config.notable_first !== false) {
+      const attrs = all?.attributes || {};
+      const far = (a) => (typeof a.distance_mi === "number" ? a.distance_mi : Infinity);
+      flagged = Object.keys(attrs)
+        .filter((k) => /^aircraft_\d+$/.test(k) && attrs[k]?.alert_category)
+        .map((k) => attrs[k])
+        .sort((a, b) => far(a) - far(b));
+    }
+    const lead = new Set(flagged.map((a) => a.hex));
+    const shown = [...flagged, ...nearest.filter((a) => !lead.has(a.hex))].slice(0, count);
+    const rows = [];
+    for (const a of shown) {
       const ident = identOf(a);
       const sub = a.tail && a.tail !== "Unknown" && a.tail !== ident ? a.tail : "";
       const alt = Number(a.altitude_ft) || 0;
@@ -270,7 +289,8 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
         ? `<span class="route" title="${esc(a.route_origin_name)} → ${esc(a.route_destination_name)}">${esc(a.route_origin)} → ${esc(a.route_destination)}</span>`
         : "";
       const facts = [
-        a.distance_display,
+        // A military or notable aircraft can lead the list with no position yet
+        a.distance_display !== "Unknown" ? a.distance_display : null,
         alt ? altitudeText(a, alt) : null,
         a.speed_kts ? speedText(a) : null,
       ].filter(Boolean).map(esc).join(" · ");

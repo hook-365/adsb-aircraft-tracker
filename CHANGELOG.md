@@ -10,6 +10,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Military and notable aircraft now lead the nearest-aircraft card.** A
+  police helicopter or air ambulance further out than the five nearest
+  aircraft used to be counted on the stats card but missing from the list;
+  now it is listed first, nearest of them at the top, followed by the nearest
+  other aircraft. To keep the list strictly nearest-first, turn off
+  **Military and notable aircraft first** in the card editor
+  (`notable_first: false`). The sensors are unchanged
+  ([#13](https://github.com/hook-365/adsb-aircraft-tracker/issues/13),
+  suggested by [@vblimits](https://github.com/vblimits)).
+
 ## [1.12.0] - 2026-12-10
 
 ### Added

@@ -214,7 +214,7 @@ The integration ships four dashboard cards. There's nothing to install: they loa
 
 | Card | Shows |
 |------|-------|
-| **ADSB Aircraft Tracker** (`custom:adsb-aircraft-tracker-card`) | The nearest 1–5 aircraft: callsign, tail, route, distance, altitude, speed, with a military flag and an icon next to military and [notable](#notable-aircraft) aircraft |
+| **ADSB Aircraft Tracker** (`custom:adsb-aircraft-tracker-card`) | The nearest 1–5 aircraft: callsign, tail, route, distance, altitude, speed, with a military flag and an icon next to military and [notable](#notable-aircraft) aircraft. Military and notable aircraft are listed first, even when other aircraft are closer |
 | **ADSB Closest Aircraft** (`custom:adsb-closest-aircraft-card`) | The closest aircraft in detail: photo, type, operator, route with city names, distance, altitude with climb/descent, speed, heading, emergency squawks, and the aircraft's category when it has one |
 | **ADSB Military Alert** (`custom:adsb-military-card`) | A green "all clear", or a red alert listing each military aircraft detected |
 | **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance, military count and military-database health; notable aircraft count and database when that option is on |
@@ -225,6 +225,7 @@ Every card finds your tracker's entities by itself, so they work whatever your e
 type: custom:adsb-aircraft-tracker-card   # or any of the card types above
 title: Aircraft   # optional
 count: 5          # optional, nearest-aircraft card only (1-5)
+notable_first: true # optional, nearest-aircraft card only; false = strictly nearest first
 photos: thumbnail # optional, see below
 device_id: ...    # optional; the editor fills this in when you pick a tracker
 ```
