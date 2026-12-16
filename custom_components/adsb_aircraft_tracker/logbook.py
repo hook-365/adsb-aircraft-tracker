@@ -1,0 +1,465 @@
+"""Aircraft logbook: what this receiver has seen, kept in a small SQLite file.
+
+Optional (CONFIGURE → Logbook, off by default). The coordinator hands every
+poll's processed aircraft list to Logbook.observe(), which only updates
+memory. Logbook.async_flush() writes the changes in the executor, once a
+minute and on unload, so the poll itself never touches the disk.
+
+Stored per ICAO hex per local day: first/last seen, callsign, registration,
+type code, closest distance, lowest altitude, military/notable category,
+whether the position came from MLAT/TIS-B, and the hours it was seen in.
+Per type code: when and by which airframe it was first seen. Records:
+furthest position (ADS-B positions only) and lowest aircraft overhead.
+No positions or tracks are stored, and nothing about the receiver location.
+
+Units are the integration's storage units: statute miles and feet.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+
+# "Lowest overhead" only counts aircraft this close (miles, ~3 km)
+OVERHEAD_RADIUS_MI = 2.0
+# How many of the latest new types the types-seen sensor lists
+LATEST_TYPES = 10
+# readsb "type" values whose position is not the aircraft's own ADS-B report
+_DERIVED_SOURCES = ("mlat", "tisb", "mode_s", "other", "adsc")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS sightings (
+    day TEXT NOT NULL,
+    hex TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    hours INTEGER NOT NULL,
+    callsign TEXT,
+    registration TEXT,
+    type_code TEXT,
+    min_distance_mi REAL,
+    min_altitude_ft INTEGER,
+    category TEXT,
+    derived_position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, hex)
+);
+CREATE TABLE IF NOT EXISTS types (
+    type_code TEXT PRIMARY KEY,
+    first_seen INTEGER NOT NULL,
+    hex TEXT,
+    registration TEXT,
+    callsign TEXT,
+    announced INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS records (
+    name TEXT PRIMARY KEY,
+    value REAL NOT NULL,
+    ts INTEGER NOT NULL,
+    hex TEXT,
+    registration TEXT,
+    callsign TEXT,
+    type_code TEXT
+);
+"""
+
+
+def position_is_derived(plane: dict[str, Any]) -> bool:
+    """True when readsb/dump1090 say the position is MLAT or TIS-B, not ADS-B.
+
+    Feeders that send neither the "type" field nor the "mlat"/"tisb" lists
+    are taken at their word: ADS-B.
+    """
+    source = plane.get("type") or ""
+    if source.startswith(_DERIVED_SOURCES):
+        return True
+    return "lat" in (plane.get("mlat") or ()) or "lat" in (plane.get("tisb") or ())
+
+
+def _midnight_ts(now: datetime) -> int:
+    """Unix time of the local midnight that started `now`'s day."""
+    return int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+
+@dataclass
+class Sighting:
+    """One airframe on one local day."""
+
+    hex: str
+    first_seen: int
+    last_seen: int
+    hours: int = 0  # bit n = seen during local hour n
+    callsign: str | None = None
+    registration: str | None = None
+    type_code: str | None = None
+    min_distance_mi: float | None = None
+    min_altitude_ft: int | None = None
+    category: str | None = None
+    derived_position: bool = False
+
+
+@dataclass
+class Record:
+    """A personal record: the value and the aircraft that set it."""
+
+    value: float
+    ts: int
+    hex: str | None = None
+    registration: str | None = None
+    callsign: str | None = None
+    type_code: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "hex": self.hex,
+            "registration": self.registration,
+            "callsign": self.callsign,
+            "aircraft_type": self.type_code,
+        }
+
+
+@dataclass
+class NewType:
+    """A type code seen for the first time."""
+
+    type_code: str
+    first_seen: int
+    hex: str | None
+    registration: str | None
+    callsign: str | None
+    announced: bool = False
+
+
+@dataclass
+class _Loaded:
+    """What async_setup reads from disk."""
+
+    start_day: str | None = None
+    today: dict[str, Sighting] = field(default_factory=dict)
+    types: dict[str, NewType] = field(default_factory=dict)
+    records: dict[str, Record] = field(default_factory=dict)
+    day_counts: dict[str, int] = field(default_factory=dict)
+    week_hexes: set[str] = field(default_factory=set)
+
+
+class Logbook:
+    """In-memory view of today plus the SQLite file behind it."""
+
+    def __init__(self, path: str, retention_days: int, baseline_days: int) -> None:
+        self.path = path
+        self.retention_days = retention_days
+        self.baseline_days = baseline_days
+        self.start_day: date | None = None
+        self.day: date | None = None
+        # Unix time of local midnight that started self.day
+        self._day_start_ts = 0
+        self.today: dict[str, Sighting] = {}
+        self.types: dict[str, NewType] = {}
+        self.records: dict[str, Record] = {}
+        # Unique airframes per earlier day (within retention), for
+        # yesterday and the busiest day
+        self.day_counts: dict[str, int] = {}
+        # Hex codes of the previous six days, for the last-7-days count
+        self._week_hexes: set[str] = set()
+        self._dirty_hexes: set[str] = set()
+        self._dirty_types: set[str] = set()
+        self._dirty_records: set[str] = set()
+        # Set when the local day changed; the next flush writes the old day
+        # first, then prunes and reloads the counts
+        self._closed_day: tuple[str, dict[str, Sighting]] | None = None
+        self.ready = False
+
+    # -- setup ------------------------------------------------------------
+    def load(self, now: datetime) -> None:
+        """Create or open the database and read today's state (executor).
+
+        `now` is Home Assistant's local time; days follow its time zone.
+        """
+        today = now.date()
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        loaded = _Loaded()
+        with self._connect() as db:
+            db.executescript(_SCHEMA)
+            db.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
+                (str(SCHEMA_VERSION),),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO meta VALUES ('start_day', ?)",
+                (today.isoformat(),),
+            )
+            loaded.start_day = db.execute(
+                "SELECT value FROM meta WHERE key = 'start_day'"
+            ).fetchone()[0]
+            for row in db.execute(
+                "SELECT hex, first_seen, last_seen, hours, callsign, registration,"
+                " type_code, min_distance_mi, min_altitude_ft, category,"
+                " derived_position FROM sightings WHERE day = ?",
+                (today.isoformat(),),
+            ):
+                loaded.today[row[0]] = Sighting(*row[:10], bool(row[10]))
+            for row in db.execute(
+                "SELECT type_code, first_seen, hex, registration, callsign,"
+                " announced FROM types"
+            ):
+                loaded.types[row[0]] = NewType(*row[:5], bool(row[5]))
+            for row in db.execute(
+                "SELECT name, value, ts, hex, registration, callsign, type_code"
+                " FROM records"
+            ):
+                loaded.records[row[0]] = Record(*row[1:])
+        self._apply(loaded, today)
+        self._day_start_ts = _midnight_ts(now)
+        self.reload_history(today)
+        self.ready = True
+
+    def _apply(self, loaded: _Loaded, today: date) -> None:
+        self.start_day = date.fromisoformat(loaded.start_day) if loaded.start_day else today
+        self.day = today
+        self.today = loaded.today
+        self.types = loaded.types
+        self.records = loaded.records
+
+    def reload_history(self, today: date) -> None:
+        """Prune old days and recount the earlier days (executor)."""
+        cutoff = (today - timedelta(days=self.retention_days)).isoformat()
+        week_start = (today - timedelta(days=6)).isoformat()
+        with self._connect() as db:
+            db.execute("DELETE FROM sightings WHERE day < ?", (cutoff,))
+            self.day_counts = dict(
+                db.execute(
+                    "SELECT day, COUNT(*) FROM sightings WHERE day < ? GROUP BY day",
+                    (today.isoformat(),),
+                ).fetchall()
+            )
+            self._week_hexes = {
+                row[0]
+                for row in db.execute(
+                    "SELECT DISTINCT hex FROM sightings WHERE day >= ? AND day < ?",
+                    (week_start, today.isoformat()),
+                )
+            }
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=10)
+
+    # -- observing (event loop, memory only) ------------------------------
+    @property
+    def baseline_over(self) -> bool:
+        """New types are only announced after the first few days."""
+        if self.start_day is None or self.day is None:
+            return False
+        return (self.day - self.start_day).days >= self.baseline_days
+
+    def observe(
+        self, aircraft_list: list[dict[str, Any]], now: datetime
+    ) -> list[NewType]:
+        """Log one poll. Returns the types to announce (new after the baseline)."""
+        if not self.ready:
+            return []
+        today = now.date()
+        if today != self.day:
+            self._roll_over(today)
+            self._day_start_ts = _midnight_ts(now)
+        ts = int(now.timestamp())
+        hour_bit = 1 << now.hour
+        announce: list[NewType] = []
+        for aircraft in aircraft_list:
+            hex_code = (aircraft.get("hex") or "").lower()
+            if not hex_code:
+                continue
+            sighting = self.today.get(hex_code)
+            if sighting is None:
+                sighting = self.today[hex_code] = Sighting(hex_code, ts, ts)
+            sighting.last_seen = ts
+            sighting.hours |= hour_bit
+            sighting.callsign = aircraft.get("flight") or sighting.callsign
+            tail = aircraft.get("tail")
+            if tail and tail != "Unknown":
+                sighting.registration = tail
+            sighting.type_code = aircraft.get("aircraft_type") or sighting.type_code
+            sighting.category = aircraft.get("alert_category") or sighting.category
+            derived = bool(aircraft.get("position_derived"))
+            sighting.derived_position = sighting.derived_position or derived
+            distance = aircraft.get("distance_mi")
+            if distance is not None and (
+                sighting.min_distance_mi is None or distance < sighting.min_distance_mi
+            ):
+                sighting.min_distance_mi = distance
+            altitude = aircraft.get("altitude_ft")
+            airborne = not aircraft.get("on_ground") and altitude
+            if airborne and (
+                sighting.min_altitude_ft is None or altitude < sighting.min_altitude_ft
+            ):
+                sighting.min_altitude_ft = int(altitude)
+            self._dirty_hexes.add(hex_code)
+
+            new_type = self._note_type(sighting, ts)
+            if new_type is not None:
+                announce.append(new_type)
+
+            # Records come from the aircraft's own ADS-B position only:
+            # MLAT and TIS-B positions are less precise
+            has_position = aircraft.get("latitude") is not None
+            if has_position and not derived and distance is not None:
+                self._note_record("furthest", distance, ts, sighting, higher=True)
+                if airborne and distance <= OVERHEAD_RADIUS_MI:
+                    self._note_record(
+                        "lowest_overhead", altitude, ts, sighting, higher=False
+                    )
+        return announce
+
+    def _note_type(self, sighting: Sighting, ts: int) -> NewType | None:
+        type_code = sighting.type_code
+        if not type_code or type_code in self.types:
+            return None
+        announced = self.baseline_over
+        entry = self.types[type_code] = NewType(
+            type_code, ts, sighting.hex, sighting.registration, sighting.callsign,
+            announced,
+        )
+        self._dirty_types.add(type_code)
+        return entry if announced else None
+
+    def _note_record(
+        self, name: str, value: float, ts: int, sighting: Sighting, higher: bool
+    ) -> None:
+        current = self.records.get(name)
+        if current is not None and (
+            value <= current.value if higher else value >= current.value
+        ):
+            return
+        self.records[name] = Record(
+            value, ts, sighting.hex, sighting.registration, sighting.callsign,
+            sighting.type_code,
+        )
+        self._dirty_records.add(name)
+
+    def _roll_over(self, today: date) -> None:
+        """A new local day: today's rows go to the next flush as the old day."""
+        if self.day is not None:
+            old = self.today
+            self._closed_day = (self.day.isoformat(), old)
+            self.day_counts[self.day.isoformat()] = len(old)
+            self._week_hexes |= set(old)
+        self.day = today
+        self.today = {}
+        self._dirty_hexes = set()
+
+    # -- writing (executor) -----------------------------------------------
+    def snapshot(self) -> dict[str, Any]:
+        """Copy what changed since the last flush (event loop)."""
+        snap = {
+            "day": self.day.isoformat() if self.day else None,
+            "closed": self._closed_day,
+            "sightings": [self.today[h] for h in self._dirty_hexes if h in self.today],
+            "types": [self.types[t] for t in self._dirty_types],
+            "records": [(n, self.records[n]) for n in self._dirty_records],
+        }
+        # Copies, so the event loop can keep updating the live objects
+        snap["sightings"] = [Sighting(**vars(s)) for s in snap["sightings"]]
+        if snap["closed"]:
+            day, rows = snap["closed"]
+            snap["closed"] = (day, [Sighting(**vars(s)) for s in rows.values()])
+        self._closed_day = None
+        self._dirty_hexes = set()
+        self._dirty_types = set()
+        self._dirty_records = set()
+        return snap
+
+    def write(self, snap: dict[str, Any]) -> None:
+        """Write a snapshot (executor)."""
+        groups = []
+        if snap["closed"]:
+            groups.append(snap["closed"])
+        if snap["day"] and snap["sightings"]:
+            groups.append((snap["day"], snap["sightings"]))
+        if not groups and not snap["types"] and not snap["records"]:
+            return
+        with self._connect() as db:
+            for day, rows in groups:
+                db.executemany(
+                    "INSERT INTO sightings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+                    " ON CONFLICT(day, hex) DO UPDATE SET"
+                    " last_seen=excluded.last_seen, hours=excluded.hours,"
+                    " callsign=excluded.callsign, registration=excluded.registration,"
+                    " type_code=excluded.type_code,"
+                    " min_distance_mi=excluded.min_distance_mi,"
+                    " min_altitude_ft=excluded.min_altitude_ft,"
+                    " category=excluded.category,"
+                    " derived_position=excluded.derived_position",
+                    [
+                        (
+                            day, s.hex, s.first_seen, s.last_seen, s.hours,
+                            s.callsign, s.registration, s.type_code,
+                            s.min_distance_mi, s.min_altitude_ft, s.category,
+                            int(s.derived_position),
+                        )
+                        for s in rows
+                    ],
+                )
+            db.executemany(
+                "INSERT OR REPLACE INTO types VALUES (?,?,?,?,?,?)",
+                [
+                    (t.type_code, t.first_seen, t.hex, t.registration, t.callsign,
+                     int(t.announced))
+                    for t in snap["types"]
+                ],
+            )
+            db.executemany(
+                "INSERT OR REPLACE INTO records VALUES (?,?,?,?,?,?,?)",
+                [
+                    (name, r.value, r.ts, r.hex, r.registration, r.callsign, r.type_code)
+                    for name, r in snap["records"]
+                ],
+            )
+
+    # -- summaries (event loop) -------------------------------------------
+    @property
+    def unique_today(self) -> int:
+        return len(self.today)
+
+    def unique_per_hour(self) -> list[int]:
+        """Unique airframes per local hour of today (24 numbers)."""
+        counts = [0] * 24
+        for sighting in self.today.values():
+            hours = sighting.hours
+            for hour in range(24):
+                if hours >> hour & 1:
+                    counts[hour] += 1
+        return counts
+
+    def unique_on(self, day: date) -> int | None:
+        return self.day_counts.get(day.isoformat())
+
+    def unique_last_7_days(self) -> int:
+        return len(self._week_hexes | set(self.today))
+
+    def busiest_day(self) -> tuple[str, int] | None:
+        counts = dict(self.day_counts)
+        if self.day is not None:
+            counts[self.day.isoformat()] = self.unique_today
+        if not counts or not max(counts.values()):
+            return None
+        day = max(counts, key=lambda d: (counts[d], d))
+        return day, counts[day]
+
+    def new_types_today(self) -> list[NewType]:
+        """Types first seen today, after the baseline, oldest first."""
+        if self.day is None:
+            return []
+        start_ts = self._day_start_ts
+        return sorted(
+            (t for t in self.types.values() if t.announced and t.first_seen >= start_ts),
+            key=lambda t: t.first_seen,
+        )
+
+    def latest_types(self, limit: int = LATEST_TYPES) -> list[NewType]:
+        return sorted(self.types.values(), key=lambda t: t.first_seen, reverse=True)[:limit]

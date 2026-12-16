@@ -10,6 +10,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Logbook: what your receiver has seen.** Turn on **CONFIGURE → Logbook**
+  for a small local history in a SQLite file: unique aircraft today (per
+  hour, yesterday, last seven days, busiest day), types seen, new types
+  today, and records for the furthest aircraft and the lowest aircraft
+  overhead (ADS-B positions only). A type seen for the first time fires the
+  `adsb_aircraft_tracker_new_type` event, after the first three days of
+  logging. Off by default; nothing is written until you turn it on. Per-day
+  rows are kept for 90 days by default
+  ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)).
+
 ## [1.12.1] - 2026-12-11
 
 ### Changed

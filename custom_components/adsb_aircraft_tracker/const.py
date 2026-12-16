@@ -40,6 +40,11 @@ SUGGESTED_OBJECT_IDS = {
     "military_database_status": "adsb_military_database_status",
     "military_aircraft": "adsb_military_aircraft_present",
     "notable_aircraft": "adsb_notable_aircraft",
+    "logbook_unique_today": "adsb_unique_aircraft_today",
+    "logbook_types_seen": "adsb_types_seen",
+    "logbook_new_types_today": "adsb_new_types_today",
+    "logbook_record_furthest": "adsb_record_furthest",
+    "logbook_record_lowest_overhead": "adsb_record_lowest_overhead",
 }
 
 # Configuration keys
@@ -78,6 +83,22 @@ DEFAULT_NOTABLE_ENABLED = False
 # group -> option that turns its notifications on
 NOTABLE_ALERT_OPTIONS = {group: f"{group}_notifications" for group in NOTABLE_GROUPS}
 DEFAULT_NOTABLE_NOTIFICATIONS = False
+
+# Logbook: a local history of what the receiver has seen (logbook.py).
+# Off until the user turns it on. Per-day rows older than the retention are
+# deleted; the type list and the records are kept.
+CONF_LOGBOOK_ENABLED = "logbook_enabled"
+CONF_LOGBOOK_RETENTION_DAYS = "logbook_retention_days"
+DEFAULT_LOGBOOK_ENABLED = False
+DEFAULT_LOGBOOK_RETENTION_DAYS = 90
+MAX_LOGBOOK_RETENTION_DAYS = 3650
+# "New type" is only announced after this many days of logging, so the
+# first days don't announce every A320
+LOGBOOK_BASELINE_DAYS = 3
+# Changes are written to disk this often (and on unload)
+LOGBOOK_FLUSH_INTERVAL = timedelta(minutes=1)
+# Fired on the event bus for every type the logbook sees for the first time
+EVENT_NEW_TYPE = f"{DOMAIN}_new_type"
 
 # The alert kinds that existed before the notable groups; they share the
 # first wording dialog

@@ -31,6 +31,7 @@ from .const import (
     INTEGRATION_VERSION,
     OVERHEAD_DIAGRAM_URL,
     MILITARY_DB_REFRESH_INTERVAL,
+    LOGBOOK_FLUSH_INTERVAL,
 )
 from .coordinator import ADSBDataUpdateCoordinator
 from .notify import ADSBNotificationManager
@@ -99,6 +100,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         update_interval=update_interval,
     )
     
+    # Open the logbook first, so the first poll is logged too
+    await coordinator.async_setup_logbook()
+
     # Fetch initial data
     await coordinator.async_config_entry_first_refresh()
     
@@ -161,6 +165,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass, _async_refresh_military_db, MILITARY_DB_REFRESH_INTERVAL
         )
     )
+
+    if coordinator.logbook is not None:
+        entry.async_on_unload(
+            async_track_time_interval(
+                hass, coordinator.async_flush_logbook, LOGBOOK_FLUSH_INTERVAL
+            )
+        )
 
     return True
 
@@ -461,10 +472,26 @@ async def _async_setup_voice_services(hass: HomeAssistant) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
+        entry_data = hass.data[DOMAIN].pop(entry.entry_id)
+        # Write what the logbook collected since the last flush
+        await entry_data["coordinator"].async_flush_logbook()
         # Intents are shared by every entry; drop them with the last one so a
         # later setup registers cleanly instead of "overwriting" (#6)
         if not hass.data[DOMAIN]:
             await async_remove_intents(hass)
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete this feeder's logbook file when the integration entry is removed."""
+    path = hass.config.path(DOMAIN, f"logbook_{entry.entry_id}.db")
+
+    def _remove() -> None:
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            try:
+                os.remove(path + suffix)
+            except FileNotFoundError:
+                pass
+
+    await hass.async_add_executor_job(_remove)

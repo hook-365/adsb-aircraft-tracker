@@ -15,8 +15,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from . import notable
+from .logbook import Logbook, NewType, position_is_derived
 from .geo import distance_and_bearing
 from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 
@@ -31,12 +33,18 @@ from .const import (
     CONF_ADSB_PORT,
     CONF_ADSB_PATH,
     CONF_DISTANCE_LIMIT,
+    CONF_LOGBOOK_ENABLED,
+    CONF_LOGBOOK_RETENTION_DAYS,
     CONF_NOTABLE_ENABLED,
     CONF_UNITS,
     DEFAULT_ADSB_PORT,
     DEFAULT_ADSB_PATH,
     DEFAULT_DISTANCE_LIMIT,
+    DEFAULT_LOGBOOK_ENABLED,
+    DEFAULT_LOGBOOK_RETENTION_DAYS,
     DEFAULT_NOTABLE_ENABLED,
+    EVENT_NEW_TYPE,
+    LOGBOOK_BASELINE_DAYS,
     DEFAULT_UNITS,
     MILITARY_DB_URL,
     PLANE_ALERT_DB_URL,
@@ -141,6 +149,15 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         self._notable_counts: dict[str, int] = {}
         self._notable_last_updated: datetime | None = None
         self._notable_loading = False
+
+        # Logbook (opt-in): opened by async_setup_logbook(), None while off
+        self.logbook_enabled = bool(
+            config.get(CONF_LOGBOOK_ENABLED, DEFAULT_LOGBOOK_ENABLED)
+        )
+        self._logbook_retention_days = int(
+            config.get(CONF_LOGBOOK_RETENTION_DAYS, DEFAULT_LOGBOOK_RETENTION_DAYS)
+        )
+        self.logbook: Logbook | None = None
 
         # Set by __init__ after setup; routes fill the route_* attributes
         self.route_client = None
@@ -363,6 +380,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         processed_aircraft.sort(key=lambda x: x.get("distance_mi") if x.get("distance_mi") is not None else 999)
 
         self._tag_categories(processed_aircraft)
+        self._log(processed_aircraft)
         self._attach_routes(processed_aircraft)
         self._attach_photos(processed_aircraft)
 
@@ -381,6 +399,67 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 _LOGGER.error("Error checking notifications: %s", err)
 
         return result
+
+    async def async_setup_logbook(self) -> None:
+        """Open the logbook database when the option is on."""
+        if not self.logbook_enabled:
+            return
+        logbook = Logbook(
+            self.hass.config.path(
+                DOMAIN, f"logbook_{self.config_entry.entry_id}.db"
+            ),
+            retention_days=self._logbook_retention_days,
+            baseline_days=LOGBOOK_BASELINE_DAYS,
+        )
+        try:
+            await self.hass.async_add_executor_job(logbook.load, dt_util.now())
+        except Exception:  # a broken file must not stop the integration
+            _LOGGER.exception("Could not open the logbook at %s", logbook.path)
+            return
+        self.logbook = logbook
+
+    async def async_flush_logbook(self, *_: Any) -> None:
+        """Write what the logbook collected since the last flush."""
+        logbook = self.logbook
+        if logbook is None:
+            return
+        snap = logbook.snapshot()
+        try:
+            await self.hass.async_add_executor_job(logbook.write, snap)
+            if snap["closed"]:
+                # A new day started: prune and recount the earlier days
+                await self.hass.async_add_executor_job(
+                    logbook.reload_history, logbook.day
+                )
+        except Exception:
+            _LOGGER.exception("Could not write the logbook at %s", logbook.path)
+
+    def _log(self, aircraft_list: list[dict[str, Any]]) -> None:
+        """Add this poll to the logbook and announce new types."""
+        if self.logbook is None:
+            return
+        try:
+            new_types = self.logbook.observe(aircraft_list, dt_util.now())
+        except Exception:
+            _LOGGER.exception("Logbook update failed")
+            return
+        for new_type in new_types:
+            self._fire_new_type(new_type)
+
+    def _fire_new_type(self, new_type: NewType) -> None:
+        """Event for a type this receiver has never seen before."""
+        info = self.get_aircraft_type_info(new_type.type_code)
+        self.hass.bus.async_fire(
+            EVENT_NEW_TYPE,
+            {
+                "entry_id": self.config_entry.entry_id,
+                "aircraft_type": new_type.type_code,
+                "description": info.get("description"),
+                "hex": new_type.hex,
+                "registration": new_type.registration,
+                "callsign": new_type.callsign,
+            },
+        )
 
     def nearest_aircraft(self, limit: int | None = None) -> list[dict[str, Any]]:
         """Aircraft with a known distance, closest first.
@@ -604,6 +683,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             "nav_qnh": plane.get("nav_qnh"),
             "nac_p": plane.get("nac_p"),
             "adsb_version": plane.get("version"),
+            # Position from MLAT/TIS-B rather than the aircraft's own ADS-B
+            "position_derived": position_is_derived(plane),
 
             # Technical
             "icao_category": plane.get("category"),  # Original ICAO category

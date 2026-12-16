@@ -149,6 +149,18 @@
           "coastguard_notifications": "Coast guard and search-and-rescue aircraft."
         }
       },
+      "logbook": {
+        "title": "Logbook",
+        "description": "Keep a small local history of the aircraft this receiver has seen: how many different aircraft passed today, which types it picked up for the first time, and your personal records. It logs exactly what the integration tracks (after the range limit), in a SQLite file in your configuration folder, written once a minute. Positions and tracks are not stored, only distances.\n\nWith this on, five sensors appear: unique aircraft today, types seen, new types today, furthest aircraft and lowest aircraft overhead. A type seen for the first time fires the `adsb_aircraft_tracker_new_type` event, but only after the first {baseline_days} days of logging, so the first days don't announce every airliner.",
+        "data": {
+          "logbook_enabled": "📒 Keep a logbook",
+          "logbook_retention_days": "Keep per-day details for (days)"
+        },
+        "data_description": {
+          "logbook_enabled": "Off by default. Turning it off removes the sensors but keeps the file, so turning it on again continues where it stopped. Removing the integration deletes the file.",
+          "logbook_retention_days": "Per-aircraft rows older than this are deleted. The list of types seen and the records are always kept. A busy receiver logs about 2,000 aircraft a day."
+        }
+      },
       "quiet_hours": {
         "title": "Quiet Hours & Snooze",
         "description": "Keep alerts from waking you up. During quiet hours the alerts you tick below send no notification. Each alert still fires its `adsb_aircraft_tracker_alert` event, so automations keep working.",

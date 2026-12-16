@@ -59,6 +59,12 @@ from .const import (
     ALERT_TEXT_OPTIONS,
     CONF_NOTABLE_ENABLED,
     DEFAULT_NOTABLE_ENABLED,
+    CONF_LOGBOOK_ENABLED,
+    CONF_LOGBOOK_RETENTION_DAYS,
+    DEFAULT_LOGBOOK_ENABLED,
+    DEFAULT_LOGBOOK_RETENTION_DAYS,
+    MAX_LOGBOOK_RETENTION_DAYS,
+    LOGBOOK_BASELINE_DAYS,
     DEFAULT_NOTABLE_NOTIFICATIONS,
     NOTABLE_ALERT_OPTIONS,
     NOTABLE_GROUPS,
@@ -479,6 +485,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 return await self.async_step_notable()
             if user_input.get("config_area") == "notable_text":
                 return await self.async_step_notable_text()
+            if user_input.get("config_area") == "logbook":
+                return await self.async_step_logbook()
             return await self.async_step_notifications_settings()
 
         schema = vol.Schema({
@@ -490,6 +498,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 "quiet": "🌙 Quiet Hours & Snooze",
                 "text": "✏️ Alert Wording (your own titles and messages)",
                 "notable_text": "✏️ Alert Wording: notable aircraft",
+                "logbook": "📒 Logbook (aircraft seen per day, new types, records)",
             })
         })
 
@@ -743,6 +752,37 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             description_placeholders={
                 "plane_alert_url": "https://github.com/sdr-enthusiasts/plane-alert-db"
             },
+        )
+
+    async def async_step_logbook(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """The logbook: on/off and how long to keep the per-day rows."""
+        current_options = self.config_entry.options
+
+        if user_input is not None:
+            return self.async_create_entry(
+                title="", data={**current_options, **user_input}
+            )
+
+        schema = vol.Schema({
+            vol.Optional(
+                CONF_LOGBOOK_ENABLED,
+                default=current_options.get(CONF_LOGBOOK_ENABLED, DEFAULT_LOGBOOK_ENABLED),
+            ): bool,
+            vol.Optional(
+                CONF_LOGBOOK_RETENTION_DAYS,
+                default=current_options.get(
+                    CONF_LOGBOOK_RETENTION_DAYS, DEFAULT_LOGBOOK_RETENTION_DAYS
+                ),
+            ): vol.All(
+                vol.Coerce(int), vol.Range(min=1, max=MAX_LOGBOOK_RETENTION_DAYS)
+            ),
+        })
+        return self.async_show_form(
+            step_id="logbook",
+            data_schema=schema,
+            description_placeholders={"baseline_days": str(LOGBOOK_BASELINE_DAYS)},
         )
 
     async def async_step_quiet_hours(

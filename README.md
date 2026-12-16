@@ -201,6 +201,7 @@ After initial setup, click **CONFIGURE** on your integration to access advanced 
 - **Overhead alerts** (default off), **Overhead angle** (default 15°) and **Overhead maximum altitude** (default no limit):: see [Overhead](#overhead)
 - **Watched Aircraft** (default empty): your own list of tail numbers, ICAO hex codes or callsigns to be alerted about; see [Watched aircraft](#watched-aircraft)
 - **Notable Aircraft** (default off): police, air ambulance, government, firefighting and coast guard aircraft, with an alert per group; see [Notable aircraft](#notable-aircraft)
+- **Logbook** (default off) and **Keep per-day details for** (default 90 days): a local history of what your receiver has seen; see [Logbook](#logbook)
 - **Update Interval**: Adjust data refresh frequency
 - **Distance Limit**: Set maximum tracking range
 - **Aircraft photos** (default on): look up a photo of each nearby, military or notable airframe on [planespotters.net](https://www.planespotters.net) for the cards and notifications. One request per newly seen airframe, nearest five plus military only, cached 24 hours either way; photographer credit and a link to the photo page are shown, as their API terms ask. The route lookup contact below is sent in the User-Agent here too.
@@ -399,6 +400,30 @@ The integration creates the following entities:
 
 Every aircraft in the other sensors also carries `alert_category` (`military`, `ems`, `police`, `government`, `fire`, `coastguard` or empty) and `alert_icon` (🪖 🚑 🚓 🏛️ 🔥 ⚓). Without the Notable Aircraft option only `military` is ever set.
 
+### Logbook sensors
+
+These five only exist while **Logbook** is turned on in the options; see [Logbook](#logbook).
+
+#### `sensor.adsb_unique_aircraft_today`
+- **Value**: number of different airframes (ICAO hex codes) seen since local midnight
+- **Attributes**: `per_hour` (24 numbers, unique airframes per local hour), `yesterday`, `last_7_days` (unique airframes over the last seven days, today included), `busiest_day` and `busiest_day_count`, `logging_since`
+
+#### `sensor.adsb_types_seen`
+- **Value**: number of distinct aircraft types (ICAO type codes) ever seen
+- **Attributes**: `latest` (the ten most recent first sightings, each with `aircraft_type`, `description`, `first_seen` and the airframe), `baseline_over`
+
+#### `sensor.adsb_new_types_today`
+- **Value**: number of types seen for the first time today, after the first three days of logging
+- **Attributes**: `types`, in the same shape as `latest` above
+
+#### `sensor.adsb_record_furthest`
+- **Value**: the furthest aircraft position received, in your distance unit. ADS-B positions only: MLAT and TIS-B positions are less precise and don't count
+- **Attributes**: `hex`, `registration`, `callsign`, `aircraft_type` and `when`
+
+#### `sensor.adsb_record_lowest_overhead`
+- **Value**: the lowest airborne aircraft within 2 miles (about 3 km) of home, in your altitude unit, ADS-B positions only
+- **Attributes**: as for the furthest record
+
 ### Binary Sensors
 
 #### `binary_sensor.adsb_military_aircraft_present`
@@ -562,6 +587,32 @@ Every alert also fires an `adsb_aircraft_tracker_alert` event, so automations ca
 | `entry_id` | which feeder, if you have more than one |
 
 Values that are not known are empty.
+
+### Logbook
+
+Turn on **CONFIGURE → Logbook** to keep a small local history of the aircraft your receiver has seen: how many different aircraft passed today, which types it picked up for the first time, and your personal records. Off by default.
+
+- It logs exactly what the integration tracks, after the distance limit, from the data the integration already polls. No extra requests are made.
+- Per airframe per local day it keeps first and last seen, callsign, registration, type, closest distance, lowest altitude, military/notable category, and whether the position came from MLAT or TIS-B. Per type it keeps when and by which airframe it was first seen. Positions and tracks are not stored, only distances, and the receiver location is never stored.
+- The data lives in a SQLite file per feeder, `adsb_aircraft_tracker/logbook_<entry id>.db` in your configuration folder, written once a minute and when the integration unloads. Per-day rows older than **Keep per-day details for** (default 90 days) are deleted; the types and records are kept. A busy receiver logs about 2,000 airframes a day.
+- Turning the option off removes the [logbook sensors](#logbook-sensors) but keeps the file. Removing the integration deletes it.
+
+A type seen for the first time fires an `adsb_aircraft_tracker_new_type` event with `aircraft_type`, `description`, `hex`, `registration`, `callsign` and `entry_id`. It only fires after the first three days of logging, so the first days don't announce every airliner. For example:
+
+```yaml
+automation:
+  - alias: "New aircraft type seen"
+    triggers:
+      - trigger: event
+        event_type: adsb_aircraft_tracker_new_type
+    actions:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: "New type: {{ trigger.event.data.aircraft_type }}"
+          message: >-
+            {{ trigger.event.data.description }}
+            ({{ trigger.event.data.registration or trigger.event.data.hex }})
+```
 
 ### Your own wording
 

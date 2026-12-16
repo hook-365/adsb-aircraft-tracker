@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
@@ -12,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from . import notable
 from .const import DOMAIN, INTEGRATION_VERSION, SUGGESTED_OBJECT_IDS
@@ -47,6 +49,19 @@ async def async_setup_entry(
         )
         if stale:
             registry.async_remove(stale)
+
+    # Logbook sensors (opt-in, like notable aircraft): only while the
+    # logbook is on and its database opened
+    if coordinator.logbook is not None:
+        entities.extend(cls(coordinator, config_entry) for cls in LOGBOOK_SENSORS)
+    else:
+        registry = er.async_get(hass)
+        for cls in LOGBOOK_SENSORS:
+            stale = registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{config_entry.entry_id}_{cls.SENSOR_TYPE}"
+            )
+            if stale:
+                registry.async_remove(stale)
 
     async_add_entities(entities)
 
@@ -509,3 +524,196 @@ class ADSBMilitaryDatabaseStatusSensor(ADSBSensorBase):
             "update_interval": "24 hours",
             "status": "OK" if db_status.get("database_loaded", False) else "Database not loaded",
         }
+
+
+def _when(ts: int | None) -> str | None:
+    """Unix time -> ISO timestamp in Home Assistant's time zone."""
+    if ts is None:
+        return None
+    return dt_util.as_local(dt_util.utc_from_timestamp(ts)).isoformat()
+
+
+class ADSBLogbookSensorBase(ADSBSensorBase):
+    """A logbook summary; reads the coordinator's in-memory logbook."""
+
+    SENSOR_TYPE = ""
+    NAME = ""
+    ICON = ""
+
+    def __init__(
+        self, coordinator: ADSBDataUpdateCoordinator, config_entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator, config_entry, self.SENSOR_TYPE)
+        self._attr_name = self.NAME
+        self._attr_icon = self.ICON
+
+    @property
+    def logbook(self):
+        return self.coordinator.logbook
+
+    @property
+    def available(self) -> bool:
+        # Summaries come from memory, so they stay valid while the feeder
+        # is briefly unreachable
+        return self.logbook is not None and self.logbook.ready
+
+
+class ADSBLogbookUniqueTodaySensor(ADSBLogbookSensorBase):
+    """Different airframes seen today (local day)."""
+
+    SENSOR_TYPE = "logbook_unique_today"
+    NAME = "ADSB Unique Aircraft Today"
+    ICON = "mdi:airplane-clock"
+    _attr_native_unit_of_measurement = "aircraft"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"per_hour"})
+
+    @property
+    def native_value(self) -> int:
+        return self.logbook.unique_today
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        logbook = self.logbook
+        yesterday = logbook.day - timedelta(days=1)
+        busiest = logbook.busiest_day()
+        return {
+            "per_hour": logbook.unique_per_hour(),
+            "yesterday": logbook.unique_on(yesterday),
+            "last_7_days": logbook.unique_last_7_days(),
+            "busiest_day": busiest[0] if busiest else None,
+            "busiest_day_count": busiest[1] if busiest else None,
+            "logging_since": logbook.start_day.isoformat(),
+        }
+
+
+class ADSBLogbookTypesSeenSensor(ADSBLogbookSensorBase):
+    """Distinct aircraft types this receiver has ever seen."""
+
+    SENSOR_TYPE = "logbook_types_seen"
+    NAME = "ADSB Types Seen"
+    ICON = "mdi:airplane-search"
+    _attr_native_unit_of_measurement = "types"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"latest"})
+
+    @property
+    def native_value(self) -> int:
+        return len(self.logbook.types)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "latest": [
+                {
+                    "aircraft_type": t.type_code,
+                    "description": self.coordinator.get_aircraft_type_info(
+                        t.type_code
+                    ).get("description"),
+                    "first_seen": _when(t.first_seen),
+                    "hex": t.hex,
+                    "registration": t.registration,
+                    "callsign": t.callsign,
+                }
+                for t in self.logbook.latest_types()
+            ],
+            "baseline_over": self.logbook.baseline_over,
+        }
+
+
+class ADSBLogbookNewTypesTodaySensor(ADSBLogbookSensorBase):
+    """Types seen for the first time today (after the baseline days)."""
+
+    SENSOR_TYPE = "logbook_new_types_today"
+    NAME = "ADSB New Types Today"
+    ICON = "mdi:new-box"
+    _attr_native_unit_of_measurement = "types"
+    _unrecorded_attributes = frozenset({"types"})
+
+    @property
+    def native_value(self) -> int:
+        return len(self.logbook.new_types_today())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "types": [
+                {
+                    "aircraft_type": t.type_code,
+                    "description": self.coordinator.get_aircraft_type_info(
+                        t.type_code
+                    ).get("description"),
+                    "first_seen": _when(t.first_seen),
+                    "hex": t.hex,
+                    "registration": t.registration,
+                    "callsign": t.callsign,
+                }
+                for t in self.logbook.new_types_today()
+            ],
+        }
+
+
+class ADSBLogbookRecordSensorBase(ADSBLogbookSensorBase):
+    """A personal record, with the aircraft that set it."""
+
+    RECORD = ""
+
+    @property
+    def _record(self):
+        return self.logbook.records.get(self.RECORD)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        record = self._record
+        if record is None:
+            return None
+        return {**record.as_dict(), "when": _when(record.ts)}
+
+
+class ADSBLogbookRecordFurthestSensor(ADSBLogbookRecordSensorBase):
+    """Furthest aircraft position received (ADS-B positions only)."""
+
+    SENSOR_TYPE = "logbook_record_furthest"
+    NAME = "ADSB Record Furthest"
+    ICON = "mdi:map-marker-distance"
+    RECORD = "furthest"
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self.coordinator.get_distance_unit()
+
+    @property
+    def native_value(self) -> float | None:
+        record = self._record
+        if record is None:
+            return None
+        return round(self.coordinator.convert_distance(record.value), 1)
+
+
+class ADSBLogbookRecordLowestOverheadSensor(ADSBLogbookRecordSensorBase):
+    """Lowest airborne aircraft within about 2 miles (3 km)."""
+
+    SENSOR_TYPE = "logbook_record_lowest_overhead"
+    NAME = "ADSB Record Lowest Overhead"
+    ICON = "mdi:airplane-landing"
+    RECORD = "lowest_overhead"
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self.coordinator.units.altitude_label
+
+    @property
+    def native_value(self) -> int | None:
+        record = self._record
+        if record is None:
+            return None
+        return int(round(record.value * self.coordinator.units.altitude_factor))
+
+
+LOGBOOK_SENSORS = (
+    ADSBLogbookUniqueTodaySensor,
+    ADSBLogbookTypesSeenSensor,
+    ADSBLogbookNewTypesTodaySensor,
+    ADSBLogbookRecordFurthestSensor,
+    ADSBLogbookRecordLowestOverheadSensor,
+)
