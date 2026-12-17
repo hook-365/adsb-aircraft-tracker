@@ -10,7 +10,7 @@ import voluptuous as vol
 import homeassistant.helpers.config_validation as cv
 from homeassistant import config_entries
 from homeassistant.core import callback
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -103,7 +103,7 @@ MAX_OVERHEAD_ALTITUDE_FT = 60000
 
 def _setup_units(hass: HomeAssistant | None) -> UnitSystem:
     """Units during first setup: no Units option yet, so follow Home Assistant."""
-    return resolve_units(DEFAULT_UNITS, bool(hass and hass.config.units.length == "km"))
+    return resolve_units(DEFAULT_UNITS, bool(hass and hass.config.units.length_unit == UnitOfLength.KILOMETERS))
 
 
 def _edited(submitted: float, shown: float, stored: float, convert) -> float:
@@ -509,7 +509,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         """Units the threshold fields are shown and entered in."""
         return resolve_units(
             self.config_entry.options.get(CONF_UNITS, DEFAULT_UNITS),
-            self.hass.config.units.length == "km",
+            self.hass.config.units.length_unit == UnitOfLength.KILOMETERS,
         )
 
     async def async_step_units(

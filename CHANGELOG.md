@@ -10,6 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Units: Automatic** now follows a metric Home Assistant. The check
+  compared the `length()` conversion method with `"km"`, which is never true,
+  so distances were always shown in miles.
+
 ## [1.12.1] - 2026-12-11
 
 ### Changed

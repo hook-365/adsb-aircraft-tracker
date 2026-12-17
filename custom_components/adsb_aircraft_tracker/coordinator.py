@@ -12,6 +12,7 @@ from typing import Any
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -297,7 +298,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         """Units for everything shown or spoken (the Units option)."""
         return resolve_units(
             self.config_entry.options.get(CONF_UNITS, DEFAULT_UNITS),
-            self.hass.config.units.length == "km",
+            self.hass.config.units.length_unit == UnitOfLength.KILOMETERS,
         )
 
     def get_distance_unit(self) -> str:
