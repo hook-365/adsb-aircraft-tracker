@@ -433,6 +433,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 )
         except Exception:
             _LOGGER.exception("Could not write the logbook at %s", logbook.path)
+            # Keep the changes for the next flush
+            logbook.requeue(snap)
 
     def _log(self, aircraft_list: list[dict[str, Any]]) -> None:
         """Add this poll to the logbook and announce new types."""

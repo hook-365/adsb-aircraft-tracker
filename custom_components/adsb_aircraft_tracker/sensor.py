@@ -54,7 +54,9 @@ async def async_setup_entry(
     # logbook is on and its database opened
     if coordinator.logbook is not None:
         entities.extend(cls(coordinator, config_entry) for cls in LOGBOOK_SENSORS)
-    else:
+    elif not coordinator.logbook_enabled:
+        # Only when the option is off: a database that failed to open must
+        # not cost the user their entity names and areas
         registry = er.async_get(hass)
         for cls in LOGBOOK_SENSORS:
             stale = registry.async_get_entity_id(

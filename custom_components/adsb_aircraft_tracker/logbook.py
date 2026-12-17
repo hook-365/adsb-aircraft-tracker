@@ -19,6 +19,8 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -171,9 +173,10 @@ class Logbook:
         self._dirty_hexes: set[str] = set()
         self._dirty_types: set[str] = set()
         self._dirty_records: set[str] = set()
-        # Set when the local day changed; the next flush writes the old day
-        # first, then prunes and reloads the counts
-        self._closed_day: tuple[str, dict[str, Sighting]] | None = None
+        # Days that ended since the last successful flush (normally none or
+        # one); the next flush writes them first, then prunes and reloads
+        # the counts
+        self._closed_days: list[tuple[str, dict[str, Sighting]]] = []
         self.ready = False
 
     # -- setup ------------------------------------------------------------
@@ -185,7 +188,7 @@ class Logbook:
         today = now.date()
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         loaded = _Loaded()
-        with self._connect() as db:
+        with self._db() as db:
             db.executescript(_SCHEMA)
             db.execute(
                 "INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
@@ -231,7 +234,7 @@ class Logbook:
         """Prune old days and recount the earlier days (executor)."""
         cutoff = (today - timedelta(days=self.retention_days)).isoformat()
         week_start = (today - timedelta(days=6)).isoformat()
-        with self._connect() as db:
+        with self._db() as db:
             db.execute("DELETE FROM sightings WHERE day < ?", (cutoff,))
             self.day_counts = dict(
                 db.execute(
@@ -247,8 +250,19 @@ class Logbook:
                 )
             }
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path, timeout=10)
+    @contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        """One transaction on a connection that is closed again afterwards.
+
+        sqlite3's own context manager commits or rolls back, but leaves the
+        connection open.
+        """
+        db = sqlite3.connect(self.path, timeout=10)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     # -- observing (event loop, memory only) ------------------------------
     @property
@@ -294,7 +308,13 @@ class Logbook:
             ):
                 sighting.min_distance_mi = distance
             altitude = aircraft.get("altitude_ft")
-            airborne = not aircraft.get("on_ground") and altitude
+            # Barometric altitude can read 0 or below near the ground; such a
+            # value would stay the "lowest" record for ever
+            airborne = (
+                not aircraft.get("on_ground")
+                and isinstance(altitude, (int, float))
+                and altitude > 0
+            )
             if airborne and (
                 sighting.min_altitude_ft is None or altitude < sighting.min_altitude_ft
             ):
@@ -346,7 +366,7 @@ class Logbook:
         """A new local day: today's rows go to the next flush as the old day."""
         if self.day is not None:
             old = self.today
-            self._closed_day = (self.day.isoformat(), old)
+            self._closed_days.append((self.day.isoformat(), old))
             self.day_counts[self.day.isoformat()] = len(old)
             self._week_hexes |= set(old)
         self.day = today
@@ -358,32 +378,47 @@ class Logbook:
         """Copy what changed since the last flush (event loop)."""
         snap = {
             "day": self.day.isoformat() if self.day else None,
-            "closed": self._closed_day,
+            "closed": [
+                (day, [Sighting(**vars(s)) for s in rows.values()])
+                for day, rows in self._closed_days
+            ],
             "sightings": [self.today[h] for h in self._dirty_hexes if h in self.today],
             "types": [self.types[t] for t in self._dirty_types],
             "records": [(n, self.records[n]) for n in self._dirty_records],
         }
         # Copies, so the event loop can keep updating the live objects
         snap["sightings"] = [Sighting(**vars(s)) for s in snap["sightings"]]
-        if snap["closed"]:
-            day, rows = snap["closed"]
-            snap["closed"] = (day, [Sighting(**vars(s)) for s in rows.values()])
-        self._closed_day = None
+        self._closed_days = []
         self._dirty_hexes = set()
         self._dirty_types = set()
         self._dirty_records = set()
         return snap
 
+    def requeue(self, snap: dict[str, Any]) -> None:
+        """Put a snapshot back after its write failed (event loop).
+
+        Without this a failed write would drop the changes for good: an
+        aircraft that is not seen again would never reach the file, and a
+        new type would be announced a second time after a restart.
+        """
+        self._closed_days[:0] = [
+            (day, {s.hex: s for s in rows}) for day, rows in snap["closed"]
+        ]
+        if self.day is not None and snap["day"] == self.day.isoformat():
+            self._dirty_hexes.update(s.hex for s in snap["sightings"])
+        # else: the day changed during the write, and _roll_over() queued
+        # the whole old day, which includes these rows
+        self._dirty_types.update(t.type_code for t in snap["types"])
+        self._dirty_records.update(name for name, _ in snap["records"])
+
     def write(self, snap: dict[str, Any]) -> None:
         """Write a snapshot (executor)."""
-        groups = []
-        if snap["closed"]:
-            groups.append(snap["closed"])
+        groups = list(snap["closed"])
         if snap["day"] and snap["sightings"]:
             groups.append((snap["day"], snap["sightings"]))
         if not groups and not snap["types"] and not snap["records"]:
             return
-        with self._connect() as db:
+        with self._db() as db:
             for day, rows in groups:
                 db.executemany(
                     "INSERT INTO sightings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
