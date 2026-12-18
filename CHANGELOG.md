@@ -19,7 +19,20 @@ versions follow [Semantic Versioning](https://semver.org/).
   `adsb_aircraft_tracker_new_type` event, after the first three days of
   logging. Off by default; nothing is written until you turn it on. Per-day
   rows are kept for 90 days by default
-  ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)).
+  ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14),
+  proposed and built by [@the-cyberspace](https://github.com/the-cyberspace),
+  thank you).
+
+### Fixed
+- **Units: Automatic** now follows a metric Home Assistant. The check
+  compared the `length()` conversion method with `"km"`, which is never true,
+  so distances were always shown in miles. If your Home Assistant is metric
+  and Units is left on Automatic, distances switch from miles to kilometers
+  with this update; choose **Imperial** in **CONFIGURE → Units** to keep
+  miles (found and fixed by
+  [@the-cyberspace](https://github.com/the-cyberspace)).
+- **Logbook:** unloading the integration after Home Assistant has started
+  shutting down no longer logs `Unable to remove unknown job listener`.
 
 ## [1.12.1] - 2026-12-11
 
