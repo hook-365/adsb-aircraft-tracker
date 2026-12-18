@@ -1,0 +1,348 @@
+"""The logbook on its own: counting, records, new types, days, the file.
+
+These tests use the Logbook class directly, with a real SQLite file in a
+temporary directory and no Home Assistant.
+"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta
+
+import pytest
+
+from custom_components.adsb_aircraft_tracker.logbook import (
+    Logbook,
+    position_is_derived,
+)
+
+DAY1 = datetime(2026, 6, 1, 10, 30)
+
+
+def plane(hex_code: str = "a00001", **fields) -> dict:
+    """An aircraft the way the coordinator hands it to the logbook."""
+    return {
+        "hex": hex_code,
+        "flight": "TEST1",
+        "tail": "N1",
+        "aircraft_type": "B738",
+        "latitude": 1.0,
+        "longitude": 1.0,
+        "distance_mi": 10.0,
+        "altitude_ft": 30000,
+        "on_ground": False,
+        "position_derived": False,
+        "alert_category": None,
+        **fields,
+    }
+
+
+def rows(path, sql: str) -> list[tuple]:
+    db = sqlite3.connect(path)
+    try:
+        return db.execute(sql).fetchall()
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def path(tmp_path) -> str:
+    return str(tmp_path / "adsb_aircraft_tracker" / "logbook.db")
+
+
+@pytest.fixture
+def logbook(path) -> Logbook:
+    book = Logbook(path, retention_days=90, baseline_days=3)
+    book.load(DAY1)
+    return book
+
+
+def flush(book: Logbook) -> None:
+    book.write(book.snapshot())
+
+
+# -- counting ---------------------------------------------------------------
+def test_not_ready_before_load(path):
+    book = Logbook(path, retention_days=90, baseline_days=3)
+    assert book.observe([plane()], DAY1) == []
+    assert book.unique_today == 0
+
+
+def test_unique_aircraft_and_hours(logbook):
+    logbook.observe([plane("a00001"), plane("A00002"), plane("")], DAY1)
+    logbook.observe([plane("a00001")], DAY1 + timedelta(hours=1))
+
+    assert logbook.unique_today == 2  # same hex twice, blank hex skipped
+    assert "a00002" in logbook.today  # hex codes are stored in lower case
+    per_hour = logbook.unique_per_hour()
+    assert per_hour[10] == 2
+    assert per_hour[11] == 1
+    assert sum(per_hour) == 3
+
+
+def test_sighting_keeps_closest_and_lowest(logbook):
+    logbook.observe([plane(distance_mi=10.0, altitude_ft=30000)], DAY1)
+    logbook.observe([plane(distance_mi=4.0, altitude_ft=31000)], DAY1)
+    logbook.observe([plane(distance_mi=6.0, altitude_ft=12000)], DAY1)
+
+    sighting = logbook.today["a00001"]
+    assert sighting.min_distance_mi == 4.0
+    assert sighting.min_altitude_ft == 12000
+    assert sighting.first_seen == sighting.last_seen == int(DAY1.timestamp())
+
+
+def test_unknown_tail_does_not_replace_a_known_one(logbook):
+    logbook.observe([plane(tail="N1")], DAY1)
+    logbook.observe([plane(tail="Unknown", flight=None, aircraft_type=None)], DAY1)
+
+    sighting = logbook.today["a00001"]
+    assert sighting.registration == "N1"
+    assert sighting.callsign == "TEST1"
+    assert sighting.type_code == "B738"
+
+
+# -- records ----------------------------------------------------------------
+def test_furthest_record(logbook):
+    logbook.observe([plane("a00001", distance_mi=50.0)], DAY1)
+    logbook.observe([plane("a00002", distance_mi=120.0, tail="N2")], DAY1)
+    logbook.observe([plane("a00003", distance_mi=80.0)], DAY1)
+
+    record = logbook.records["furthest"]
+    assert record.value == 120.0
+    assert record.hex == "a00002"
+    assert record.registration == "N2"
+
+
+def test_furthest_record_ignores_mlat_and_missing_positions(logbook):
+    logbook.observe([plane("a00001", distance_mi=50.0)], DAY1)
+    logbook.observe([plane("a00002", distance_mi=300.0, position_derived=True)], DAY1)
+    logbook.observe([plane("a00003", distance_mi=200.0, latitude=None)], DAY1)
+
+    assert logbook.records["furthest"].value == 50.0
+    assert logbook.today["a00002"].derived_position is True
+
+
+def test_lowest_overhead_record(logbook):
+    logbook.observe([plane("a00001", distance_mi=1.0, altitude_ft=4000)], DAY1)
+    logbook.observe([plane("a00002", distance_mi=1.5, altitude_ft=2500)], DAY1)
+    # Lower, but not overhead (more than 2 miles away)
+    logbook.observe([plane("a00003", distance_mi=5.0, altitude_ft=500)], DAY1)
+
+    record = logbook.records["lowest_overhead"]
+    assert record.value == 2500
+    assert record.hex == "a00002"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"altitude_ft": 0},
+        {"altitude_ft": -25},
+        {"altitude_ft": 0, "on_ground": True},
+        {"altitude_ft": 800, "on_ground": True},
+        {"altitude_ft": None},
+    ],
+)
+def test_lowest_overhead_ignores_ground_and_non_positive_altitude(logbook, fields):
+    """Such a reading would otherwise stay the record for ever."""
+    logbook.observe([plane("a00001", distance_mi=0.5, **fields)], DAY1)
+
+    assert "lowest_overhead" not in logbook.records
+    assert logbook.today["a00001"].min_altitude_ft is None
+
+
+# -- new types --------------------------------------------------------------
+def test_new_types_are_not_announced_during_the_baseline(logbook):
+    assert logbook.observe([plane(aircraft_type="B738")], DAY1) == []
+    assert logbook.observe(
+        [plane("a00002", aircraft_type="A320")], DAY1 + timedelta(days=2)
+    ) == []
+
+    assert set(logbook.types) == {"B738", "A320"}
+    assert logbook.baseline_over is False
+    assert logbook.new_types_today() == []
+
+
+def test_new_types_are_announced_once_after_the_baseline(logbook):
+    logbook.observe([plane(aircraft_type="B738")], DAY1)
+    later = DAY1 + timedelta(days=3)
+
+    announced = logbook.observe(
+        [plane("a00001"), plane("a00002", aircraft_type="C17", tail="00-0001")], later
+    )
+
+    assert logbook.baseline_over is True
+    assert [t.type_code for t in announced] == ["C17"]
+    assert announced[0].hex == "a00002"
+    assert announced[0].registration == "00-0001"
+    assert [t.type_code for t in logbook.new_types_today()] == ["C17"]
+    # The same type again, even on another airframe, is not new
+    assert logbook.observe([plane("a00003", aircraft_type="C17")], later) == []
+
+
+def test_aircraft_without_a_type_is_not_a_new_type(logbook):
+    later = DAY1 + timedelta(days=5)
+    assert logbook.observe([plane(aircraft_type=None)], later) == []
+    assert logbook.types == {}
+
+
+def test_latest_types_newest_first(logbook):
+    for minute, type_code in enumerate(["B738", "A320", "C172"]):
+        logbook.observe(
+            [plane(f"a0000{minute}", aircraft_type=type_code)],
+            DAY1 + timedelta(minutes=minute),
+        )
+    assert [t.type_code for t in logbook.latest_types(2)] == ["C172", "A320"]
+
+
+# -- days -------------------------------------------------------------------
+def test_day_rollover(logbook, path):
+    logbook.observe([plane("a00001"), plane("a00002")], DAY1)
+    day2 = DAY1 + timedelta(days=1)
+    logbook.observe([plane("a00002"), plane("a00003"), plane("a00004")], day2)
+
+    assert logbook.unique_today == 3
+    assert logbook.unique_on(DAY1.date()) == 2
+    assert logbook.unique_last_7_days() == 4
+    assert logbook.busiest_day() == (day2.date().isoformat(), 3)
+
+    flush(logbook)
+    assert rows(path, "SELECT day, COUNT(*) FROM sightings GROUP BY day") == [
+        ("2026-06-01", 2),
+        ("2026-06-02", 3),
+    ]
+
+
+def test_busiest_day_is_none_before_anything_is_seen(logbook):
+    assert logbook.busiest_day() is None
+
+
+def test_old_days_are_pruned_but_types_and_records_stay(path):
+    book = Logbook(path, retention_days=2, baseline_days=3)
+    book.load(DAY1)
+    book.observe([plane("a00001")], DAY1)
+    flush(book)
+
+    later = DAY1 + timedelta(days=3)
+    book = Logbook(path, retention_days=2, baseline_days=3)
+    book.load(later)
+
+    assert rows(path, "SELECT COUNT(*) FROM sightings") == [(0,)]
+    assert book.unique_on(DAY1.date()) is None
+    assert set(book.types) == {"B738"}
+    assert book.records["furthest"].value == 10.0
+
+
+def test_days_within_retention_are_kept(path):
+    book = Logbook(path, retention_days=2, baseline_days=3)
+    book.load(DAY1)
+    book.observe([plane("a00001")], DAY1)
+    flush(book)
+
+    book = Logbook(path, retention_days=2, baseline_days=3)
+    book.load(DAY1 + timedelta(days=2))
+
+    assert book.unique_on(DAY1.date()) == 1
+    assert book.unique_last_7_days() == 1
+
+
+# -- the file ---------------------------------------------------------------
+def test_nothing_is_written_before_a_flush(logbook, path):
+    logbook.observe([plane()], DAY1)
+    assert rows(path, "SELECT COUNT(*) FROM sightings") == [(0,)]
+
+
+def test_reload_from_disk(logbook, path):
+    logbook.observe(
+        [
+            plane("a00001", distance_mi=1.0, altitude_ft=2000, alert_category="police"),
+            plane("a00002", distance_mi=90.0, aircraft_type="A320"),
+        ],
+        DAY1,
+    )
+    flush(logbook)
+
+    book = Logbook(path, retention_days=90, baseline_days=3)
+    book.load(DAY1 + timedelta(hours=2))
+
+    assert book.unique_today == 2
+    assert book.today["a00001"] == logbook.today["a00001"]
+    assert book.today["a00001"].category == "police"
+    assert set(book.types) == {"B738", "A320"}
+    assert book.records["furthest"].value == 90.0
+    assert book.records["lowest_overhead"].value == 2000
+    assert book.start_day == DAY1.date()
+
+
+def test_the_start_day_survives_a_restart(logbook, path):
+    """The baseline counts from the first day ever, not from the last restart."""
+    book = Logbook(path, retention_days=90, baseline_days=3)
+    book.load(DAY1 + timedelta(days=4))
+
+    assert book.start_day == DAY1.date()
+    assert book.baseline_over is True
+
+
+def test_a_second_flush_updates_the_same_row(logbook, path):
+    logbook.observe([plane(distance_mi=10.0)], DAY1)
+    flush(logbook)
+    logbook.observe([plane(distance_mi=3.0)], DAY1 + timedelta(minutes=5))
+    flush(logbook)
+
+    assert rows(path, "SELECT hex, min_distance_mi FROM sightings") == [("a00001", 3.0)]
+
+
+def test_an_empty_snapshot_writes_nothing(logbook, path):
+    logbook.observe([plane()], DAY1)
+    flush(logbook)
+    snap = logbook.snapshot()
+
+    assert snap["sightings"] == [] and snap["types"] == [] and snap["records"] == []
+    logbook.write(snap)  # must not raise or touch the file
+
+
+def test_failed_write_is_kept_for_the_next_flush(logbook, path):
+    logbook.observe([plane("a00001"), plane("a00002", aircraft_type="A320")], DAY1)
+    snap = logbook.snapshot()
+    # The write failed ("database is locked"): the coordinator hands it back
+    logbook.requeue(snap)
+
+    flush(logbook)
+
+    assert rows(path, "SELECT COUNT(*) FROM sightings") == [(2,)]
+    assert rows(path, "SELECT COUNT(*) FROM types") == [(2,)]
+    assert rows(path, "SELECT name FROM records") == [("furthest",)]
+
+
+def test_failed_write_across_midnight_keeps_the_old_day(logbook, path):
+    logbook.observe([plane("a00001")], DAY1)
+    snap = logbook.snapshot()
+    # Midnight passes while the write is failing
+    logbook.observe([plane("a00002")], DAY1 + timedelta(days=1))
+    logbook.requeue(snap)
+
+    flush(logbook)
+
+    assert rows(path, "SELECT day, hex FROM sightings ORDER BY day") == [
+        ("2026-06-01", "a00001"),
+        ("2026-06-02", "a00002"),
+    ]
+
+
+# -- position source --------------------------------------------------------
+@pytest.mark.parametrize(
+    ("raw", "derived"),
+    [
+        ({}, False),
+        ({"type": "adsb_icao"}, False),
+        ({"type": "adsr_icao"}, False),
+        ({"type": "mlat"}, True),
+        ({"type": "tisb_icao"}, True),
+        ({"type": "mode_s"}, True),
+        ({"type": "adsb_icao", "mlat": ["lat", "lon"]}, True),
+        ({"tisb": ["lat", "lon"]}, True),
+        # Only the speed came from MLAT; the position is the aircraft's own
+        ({"type": "adsb_icao", "mlat": ["gs"], "tisb": []}, False),
+    ],
+)
+def test_position_is_derived(raw, derived):
+    assert position_is_derived(raw) is derived

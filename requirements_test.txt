@@ -1,0 +1,2 @@
+# Brings in Home Assistant itself plus the pytest fixtures used in tests/
+pytest-homeassistant-custom-component

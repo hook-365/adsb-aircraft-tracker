@@ -29,6 +29,25 @@ Thank you for your interest in contributing to the ADSB Aircraft Tracker Home As
 
 ## Testing
 
+Automated tests live in `tests/` and run on every push and pull request
+(the **Tests** workflow). They need no feeder and no network: a fake feeder
+in `tests/conftest.py` serves a handful of made-up aircraft.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements_test.txt
+.venv/bin/pytest
+```
+
+- `tests/test_logbook.py` and `tests/test_units.py` test those modules on
+  their own; `tests/test_integration.py` sets the integration up inside a
+  test Home Assistant and checks the sensors, options and logbook file
+- A change in behaviour should come with a test; a bug fix with a test that
+  fails without the fix
+- Never commit real feeder data: positions give away where the receiver is
+
+By hand, on top of that:
+
 - Test with actual ADSB data when possible
 - Verify military detection accuracy with known military aircraft
 - Test configuration changes through the UI
@@ -43,7 +62,7 @@ Thank you for your interest in contributing to the ADSB Aircraft Tracker Home As
    ```
 3. **Make your changes** with clear, focused commits
 4. **Test thoroughly** with your Home Assistant setup — pull requests
-   automatically run Hassfest and HACS validation, and both must pass
+   automatically run the tests, Hassfest and HACS validation, and all must pass
 5. **Update documentation** if needed (README.md, release notes)
    and add a line for user-visible changes under **Unreleased** in
    `CHANGELOG.md` — that section becomes the next release's notes

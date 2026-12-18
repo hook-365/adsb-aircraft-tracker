@@ -1,0 +1,409 @@
+"""The integration end to end, inside a test Home Assistant.
+
+A fake feeder (see conftest.py) serves five made-up aircraft; the tests set
+the integration up the way a user would and look at what comes out.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from pytest_homeassistant_custom_component.common import (
+    async_capture_events,
+    async_fire_time_changed,
+)
+
+from custom_components.adsb_aircraft_tracker.const import (
+    CONF_DISTANCE_LIMIT,
+    CONF_LOGBOOK_ENABLED,
+    CONF_LOGBOOK_RETENTION_DAYS,
+    CONF_UNITS,
+    DOMAIN,
+    EVENT_NEW_TYPE,
+)
+from custom_components.adsb_aircraft_tracker.logbook import Logbook
+from custom_components.adsb_aircraft_tracker.sensor import LOGBOOK_SENSORS
+
+from .conftest import AIRCRAFT, FEEDER_URL, coordinator_of, make_entry, setup_entry
+
+
+def entity_id(hass, entry, sensor_type: str) -> str | None:
+    """Entity id of one of the integration's sensors, if it is registered."""
+    return er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_{sensor_type}"
+    )
+
+
+def logbook_path(hass, entry) -> str:
+    return hass.config.path(DOMAIN, f"logbook_{entry.entry_id}.db")
+
+
+def count(path: str, table: str) -> int:
+    db = sqlite3.connect(path)
+    try:
+        return db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    finally:
+        db.close()
+
+
+# -- setup and the aircraft list --------------------------------------------
+async def test_setup_and_unload(hass, feeder):
+    entry = await setup_entry(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    coordinator = coordinator_of(hass, entry)
+    assert coordinator.data["aircraft_count"] == len(AIRCRAFT)
+    for sensor_type in ("closest_aircraft", "top_aircraft", "all_aircraft"):
+        assert entity_id(hass, entry, sensor_type), sensor_type
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_aircraft_are_processed(hass, feeder):
+    entry = await setup_entry(hass)
+    aircraft = {a["hex"]: a for a in coordinator_of(hass, entry).data["aircraft"]}
+
+    near = aircraft["a00001"]
+    assert near["flight"] == "UAL123"  # padding stripped
+    assert near["tail"] == "N12345"
+    assert near["aircraft_type"] == "B738"
+    assert near["altitude_ft"] == 3000
+    assert near["speed_kts"] == 250
+    assert near["distance_mi"] == pytest.approx(0.5, abs=0.1)
+    assert near["position_derived"] is False
+
+    # One degree of latitude is about 69 miles
+    assert aircraft["a00002"]["distance_mi"] == pytest.approx(69.1, abs=0.2)
+    assert aircraft["a00003"]["position_derived"] is True
+    # No position: kept in the list, but without a distance
+    assert aircraft["ae0004"]["distance_mi"] is None
+    # readsb sends the string "ground" for taxiing aircraft
+    assert aircraft["a00005"]["on_ground"] is True
+    assert aircraft["a00005"]["altitude_ft"] == 0
+
+
+async def test_closest_first(hass, feeder):
+    entry = await setup_entry(hass)
+    coordinator = coordinator_of(hass, entry)
+
+    nearest = [a["hex"] for a in coordinator.nearest_aircraft()]
+    assert nearest == ["a00005", "a00001", "a00002", "a00003"]
+    # Aircraft without a position come last in the full list
+    assert coordinator.data["aircraft"][-1]["hex"] == "ae0004"
+
+
+async def test_distance_limit(hass, feeder):
+    entry = await setup_entry(hass, **{CONF_DISTANCE_LIMIT: 100})
+    hexes = {a["hex"] for a in coordinator_of(hass, entry).data["aircraft"]}
+
+    # 147 miles away and "no position" are both outside a 100 mile limit
+    assert hexes == {"a00001", "a00002", "a00005"}
+
+
+async def test_military_detection(hass, feeder):
+    entry = await setup_entry(hass)
+    coordinator = coordinator_of(hass, entry)
+    # The database downloads in the background; poll again once it is there
+    await coordinator.async_refresh()
+    aircraft = coordinator.data["aircraft"]
+
+    military = coordinator.detect_military_aircraft(aircraft)
+    assert [a["hex"] for a in military] == ["ae0004"]
+    by_hex = {a["hex"]: a for a in aircraft}
+    assert by_hex["ae0004"]["alert_category"] == "military"
+    assert by_hex["a00001"]["alert_category"] is None
+
+
+async def test_feeder_down_at_startup_is_retried(hass, aioclient_mock):
+    aioclient_mock.get(FEEDER_URL, status=500)
+    entry = make_entry(hass)
+
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+# -- units ------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("unit_system", "options", "expected"),
+    [
+        (METRIC_SYSTEM, {}, "km"),
+        (US_CUSTOMARY_SYSTEM, {}, "mi"),
+        (METRIC_SYSTEM, {CONF_UNITS: "imperial"}, "mi"),
+        (US_CUSTOMARY_SYSTEM, {CONF_UNITS: "metric"}, "km"),
+        (METRIC_SYSTEM, {CONF_UNITS: "aeronautical"}, "nm"),
+    ],
+)
+async def test_distance_unit(hass, feeder, unit_system, options, expected):
+    """Automatic follows Home Assistant; a chosen preset wins."""
+    hass.config.units = unit_system
+    entry = await setup_entry(hass, **options)
+
+    assert coordinator_of(hass, entry).get_distance_unit() == expected
+
+
+# -- logbook ----------------------------------------------------------------
+async def test_logbook_is_off_by_default(hass, feeder):
+    entry = await setup_entry(hass)
+
+    assert coordinator_of(hass, entry).logbook is None
+    assert not os.path.exists(logbook_path(hass, entry))
+    for cls in LOGBOOK_SENSORS:
+        assert entity_id(hass, entry, cls.SENSOR_TYPE) is None
+
+
+async def test_logbook_sensors(hass, feeder):
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+
+    unique = hass.states.get(entity_id(hass, entry, "logbook_unique_today"))
+    assert unique.state == str(len(AIRCRAFT))
+    assert sum(unique.attributes["per_hour"]) == len(AIRCRAFT)
+    assert unique.attributes["yesterday"] is None
+
+    types = hass.states.get(entity_id(hass, entry, "logbook_types_seen"))
+    assert types.state == "4"  # B738 (twice), A320, C172, C17
+    assert types.attributes["baseline_over"] is False
+
+    assert hass.states.get(entity_id(hass, entry, "logbook_new_types_today")).state == "0"
+
+    # The MLAT position 147 miles out does not count; the ADS-B one does
+    furthest = hass.states.get(entity_id(hass, entry, "logbook_record_furthest"))
+    assert float(furthest.state) == pytest.approx(69.1, abs=0.2)
+    assert furthest.attributes["unit_of_measurement"] == "mi"
+    assert furthest.attributes["hex"] == "a00002"
+    assert furthest.attributes["registration"] == "N67890"
+
+    # The taxiing aircraft is nearer, but not airborne
+    lowest = hass.states.get(entity_id(hass, entry, "logbook_record_lowest_overhead"))
+    assert lowest.state == "3000"
+    assert lowest.attributes["unit_of_measurement"] == "ft"
+    assert lowest.attributes["hex"] == "a00001"
+
+
+async def test_logbook_records_in_metric(hass, feeder):
+    entry = await setup_entry(
+        hass, **{CONF_LOGBOOK_ENABLED: True, CONF_UNITS: "metric"}
+    )
+
+    furthest = hass.states.get(entity_id(hass, entry, "logbook_record_furthest"))
+    assert float(furthest.state) == pytest.approx(111.2, abs=0.3)
+    assert furthest.attributes["unit_of_measurement"] == "km"
+    lowest = hass.states.get(entity_id(hass, entry, "logbook_record_lowest_overhead"))
+    assert lowest.state == "914"
+    assert lowest.attributes["unit_of_measurement"] == "m"
+
+
+async def test_logbook_is_written_once_a_minute(hass, feeder):
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    path = logbook_path(hass, entry)
+    # The poll itself only updates memory
+    assert count(path, "sightings") == 0
+
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1, seconds=1))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert count(path, "sightings") == len(AIRCRAFT)
+    assert count(path, "types") == 4
+    assert count(path, "records") == 2
+
+
+async def test_logbook_is_written_on_unload(hass, feeder):
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert count(logbook_path(hass, entry), "sightings") == len(AIRCRAFT)
+
+
+async def test_logbook_is_written_when_home_assistant_stops(hass, feeder, caplog):
+    """Home Assistant does not unload entries when it stops."""
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert count(logbook_path(hass, entry), "sightings") == len(AIRCRAFT)
+
+    # Unloading after the stop event used to log this error
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "Unable to remove unknown job listener" not in caplog.text
+
+
+async def test_failed_logbook_write_is_retried(hass, feeder, caplog):
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    coordinator = coordinator_of(hass, entry)
+    path = logbook_path(hass, entry)
+
+    with patch.object(
+        Logbook, "write", side_effect=sqlite3.OperationalError("database is locked")
+    ):
+        await coordinator.async_flush_logbook()
+    assert "Could not write the logbook" in caplog.text
+    assert count(path, "sightings") == 0
+
+    await coordinator.async_flush_logbook()
+    assert count(path, "sightings") == len(AIRCRAFT)
+    assert count(path, "types") == 4
+    assert count(path, "records") == 2
+
+
+async def test_logbook_survives_a_restart(hass, feeder):
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    feeder([])  # nothing in the air after the restart
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    unique = hass.states.get(entity_id(hass, entry, "logbook_unique_today"))
+    assert unique.state == str(len(AIRCRAFT))
+    furthest = hass.states.get(entity_id(hass, entry, "logbook_record_furthest"))
+    assert furthest.attributes["hex"] == "a00002"
+
+
+async def test_new_type_event_after_the_baseline(hass, feeder, freezer):
+    freezer.move_to("2026-06-01 12:00:00+00:00")
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    coordinator = coordinator_of(hass, entry)
+    events = async_capture_events(hass, EVENT_NEW_TYPE)
+
+    # Day 2: still in the baseline, a new type stays quiet
+    freezer.move_to("2026-06-02 12:00:00+00:00")
+    feeder([{"hex": "a00010", "t": "B77W", "lat": 33.0, "lon": -117.2, "alt_baro": 9000}])
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert events == []
+
+    # Day 5: the baseline (3 days) is over
+    freezer.move_to("2026-06-05 12:00:00+00:00")
+    feeder(
+        [
+            {"hex": "a00010", "t": "B77W", "lat": 33.0, "lon": -117.2, "alt_baro": 9000},
+            {"hex": "a00011", "flight": "NASA1", "r": "N801NA", "t": "GLF3",
+             "lat": 33.0, "lon": -117.2, "alt_baro": 41000},
+        ]
+    )
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data == {
+        "entry_id": entry.entry_id,
+        "aircraft_type": "GLF3",
+        "description": events[0].data["description"],
+        "hex": "a00011",
+        "registration": "N801NA",
+        "callsign": "NASA1",
+    }
+    new_today = hass.states.get(entity_id(hass, entry, "logbook_new_types_today"))
+    assert new_today.state == "1"
+    assert new_today.attributes["types"][0]["aircraft_type"] == "GLF3"
+
+    # Seen again on the next poll: no second event
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert len(events) == 1
+
+
+async def test_turning_the_logbook_off_removes_sensors_and_keeps_the_file(hass, feeder):
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    path = logbook_path(hass, entry)
+    assert entity_id(hass, entry, "logbook_unique_today")
+
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_LOGBOOK_ENABLED: False}
+    )
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    for cls in LOGBOOK_SENSORS:
+        assert entity_id(hass, entry, cls.SENSOR_TYPE) is None
+    assert count(path, "sightings") == len(AIRCRAFT)
+
+
+async def test_broken_logbook_file_keeps_the_integration_and_the_sensors(
+    hass, feeder, caplog
+):
+    """A database that will not open must not cost the user their entities."""
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    registered = entity_id(hass, entry, "logbook_unique_today")
+
+    with patch.object(Logbook, "load", side_effect=sqlite3.DatabaseError("malformed")):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert "Could not open the logbook" in caplog.text
+    assert coordinator_of(hass, entry).logbook is None
+    assert entity_id(hass, entry, "logbook_unique_today") == registered
+
+
+async def test_removing_the_integration_deletes_the_logbook(hass, feeder):
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    path = logbook_path(hass, entry)
+    assert os.path.exists(path)
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not os.path.exists(path)
+
+
+# -- options ----------------------------------------------------------------
+async def test_options_logbook_step(hass, feeder):
+    entry = await setup_entry(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"config_area": "logbook"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "logbook"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_LOGBOOK_ENABLED: True, CONF_LOGBOOK_RETENTION_DAYS: 30},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_LOGBOOK_ENABLED] is True
+    assert entry.options[CONF_LOGBOOK_RETENTION_DAYS] == 30
+    # Saving reloads the entry with the logbook on
+    assert coordinator_of(hass, entry).logbook is not None
+    assert entity_id(hass, entry, "logbook_unique_today")
+
+
+async def test_options_units_step(hass, feeder):
+    hass.config.units = METRIC_SYSTEM
+    entry = await setup_entry(hass)
+    assert coordinator_of(hass, entry).get_distance_unit() == "km"
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"config_area": "units"}
+    )
+    assert result["step_id"] == "units"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_UNITS: "aeronautical"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert coordinator_of(hass, entry).get_distance_unit() == "nm"
