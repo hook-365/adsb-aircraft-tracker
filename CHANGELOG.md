@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-18
+
 ### Added
 - **Logbook: what your receiver has seen.** Turn on **CONFIGURE → Logbook**
   for a small local history in a SQLite file: unique aircraft today (per
@@ -334,7 +336,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.12.1...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.13.0
 [1.12.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.12.1
 [1.12.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.12.0
 [1.11.2]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.11.2
