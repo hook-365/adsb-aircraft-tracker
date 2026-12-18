@@ -12,6 +12,8 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_NEW_TYPE_NOTIFICATIONS,
+    DEFAULT_NEW_TYPE_NOTIFICATIONS,
     DOMAIN,
     CONF_NOTIFICATION_DEVICE,
     CONF_EXTERNAL_URL,
@@ -251,6 +253,16 @@ class ADSBNotificationManager:
         )
 
     @property
+    def new_type_notifications_enabled(self) -> bool:
+        """New-type alert: the option is on and the logbook is running."""
+        return bool(
+            self.coordinator.logbook is not None
+            and self.config_entry.options.get(
+                CONF_NEW_TYPE_NOTIFICATIONS, DEFAULT_NEW_TYPE_NOTIFICATIONS
+            )
+        )
+
+    @property
     def snooze_minutes(self) -> int:
         """How long the Snooze button silences an alert kind; 0 = no button."""
         value = self.config_entry.options.get(CONF_SNOOZE_MINUTES)
@@ -386,6 +398,8 @@ class ADSBNotificationManager:
             "squawk": aircraft.get("squawk") or "",
             "emergency": "",
             "reasons": ", ".join(aircraft.get("_detection_reasons") or []),
+            "type_code": aircraft.get("aircraft_type") or "",
+            "types_seen": "",
         }
         values.update({key: str(value) for key, value in extra.items()})
         return values
@@ -449,6 +463,10 @@ class ADSBNotificationManager:
             checks.append(("notable aircraft", self._check_notable, (aircraft_list, groups)))
         else:
             self._notable_last_seen = {}
+
+        # A type the logbook saw for the first time in this poll
+        if self.new_type_notifications_enabled and self.coordinator.new_types:
+            checks.append(("new type", self._check_new_types, (aircraft_list,)))
 
         for name, check, args in checks:
             try:
@@ -649,6 +667,66 @@ class ADSBNotificationManager:
             for hex_code, seen in self._notable_last_seen.items()
             if now_ts - seen <= NOTABLE_RENOTIFY_SECONDS
         }
+
+    async def _check_new_types(self, aircraft_list: list[dict[str, Any]]) -> None:
+        """Notify about each type the logbook saw for the first time in this poll.
+
+        The logbook only reports a type once, and not during its first days
+        (the baseline), so there is nothing to remember here.
+        """
+        by_hex = {
+            (plane.get("hex") or "").lower(): plane for plane in aircraft_list or []
+        }
+        for new_type in self.coordinator.new_types:
+            aircraft = by_hex.get(new_type.hex or "")
+            if aircraft is not None:
+                await self._send_new_type_notification(aircraft, new_type.type_code)
+
+    async def _send_new_type_notification(
+        self, aircraft: dict[str, Any], type_code: str
+    ) -> None:
+        """Send the "first time your receiver has seen this type" alert."""
+        tail = aircraft.get("tail") or "Unknown"
+        flight = (aircraft.get("flight") or "").strip()
+        identifier = flight or (tail if tail != "Unknown" else (aircraft.get("hex") or "").upper())
+        units = self.coordinator.units
+        description = aircraft.get("description") or "Unknown aircraft"
+        if description == "Unknown aircraft":
+            description = type_code
+        vrate = aircraft.get("vertical_rate_fpm") or 0
+        trend = "↗️" if vrate > 500 else "↘️" if vrate < -500 else "→"
+        logbook = self.coordinator.logbook
+        types_seen = len(logbook.types) if logbook is not None else 0
+
+        message = (
+            f"🆕 First {description} your receiver has seen\n"
+            f"{identifier} at {units.altitude_text(aircraft.get('altitude_ft') or 0)}"
+            f"{units.altitude_label} {trend}"
+        )
+        # No position yet (Mode S only): leave the distance out
+        if aircraft.get("distance_mi"):
+            message += f" {units.format_distance(aircraft['distance_mi'])} away"
+        if tail not in ("Unknown", identifier):
+            message += f"\nTail: {tail}"
+        operator = aircraft.get("operator")
+        if operator and operator != "Unknown":
+            message += f"\nOperator: {operator}"
+        message += f"\nType number {types_seen} in your logbook"
+
+        title, message = self._alert_text(
+            "new_type", "🆕 NEW AIRCRAFT TYPE", message, aircraft,
+            emoji="🆕", type=description, type_code=type_code, types_seen=types_seen,
+        )
+        await self._send_notification(
+            title=title,
+            message=message,
+            kind="new_type",
+            notification_icon="mdi:new-box",
+            color="teal",
+            image=aircraft.get("photo_large"),
+            aircraft=aircraft,
+            event_extra={"types_seen": types_seen},
+        )
 
     async def _send_notable_notification(self, aircraft: dict[str, Any], group: str) -> None:
         """Send the alert for a police, air ambulance, ... aircraft."""

@@ -62,6 +62,7 @@ snooze_alerts:
             - government
             - fire
             - coastguard
+            - new_type
     confirm:
       name: Tell the devices
       description: Send a short notification saying which alerts are off and until when.

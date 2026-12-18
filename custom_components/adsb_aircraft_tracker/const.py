@@ -84,7 +84,7 @@ DEFAULT_NOTABLE_ENABLED = False
 NOTABLE_ALERT_OPTIONS = {group: f"{group}_notifications" for group in NOTABLE_GROUPS}
 DEFAULT_NOTABLE_NOTIFICATIONS = False
 
-# Logbook: a local history of what the receiver has seen (logbook.py).
+# Logbook: a local history of what the receiver has seen (aircraft_logbook.py).
 # Off until the user turns it on. Per-day rows older than the retention are
 # deleted; the type list and the records are kept.
 CONF_LOGBOOK_ENABLED = "logbook_enabled"
@@ -99,12 +99,16 @@ LOGBOOK_BASELINE_DAYS = 3
 LOGBOOK_FLUSH_INTERVAL = timedelta(minutes=1)
 # Fired on the event bus for every type the logbook sees for the first time
 EVENT_NEW_TYPE = f"{DOMAIN}_new_type"
+# The same moment as a notification: an alert kind of its own ("new_type"),
+# with its own wording, quiet hours and snooze. Needs the logbook.
+CONF_NEW_TYPE_NOTIFICATIONS = "new_type_notifications"
+DEFAULT_NEW_TYPE_NOTIFICATIONS = False
 
 # The alert kinds that existed before the notable groups; they share the
 # first wording dialog
 CORE_ALERT_KINDS = ("military", "close_aircraft", "overhead", "emergency", "watchlist")
 # Every kind of alert, in the order they are listed in the dialogs
-ALERT_KINDS = CORE_ALERT_KINDS + NOTABLE_GROUPS
+ALERT_KINDS = CORE_ALERT_KINDS + NOTABLE_GROUPS + ("new_type",)
 # Plain names for messages about an alert kind ("Low aircraft alerts are off")
 ALERT_KIND_NAMES = {
     "military": "Military aircraft",
@@ -117,6 +121,7 @@ ALERT_KIND_NAMES = {
     "government": "Government aircraft",
     "fire": "Firefighting aircraft",
     "coastguard": "Coast guard aircraft",
+    "new_type": "New aircraft type",
 }
 assert set(ALERT_KIND_NAMES) == set(ALERT_KINDS) and set(NOTABLE_GROUPS) <= set(GROUP_NAMES)
 
@@ -137,7 +142,7 @@ DEFAULT_QUIET_ENABLED = False
 DEFAULT_QUIET_START = "22:00:00"
 DEFAULT_QUIET_END = "07:00:00"
 # Emergencies and the user's own watchlist come through unless they say otherwise
-DEFAULT_QUIET_ALERTS = ["military", "close_aircraft", "overhead", *NOTABLE_GROUPS]
+DEFAULT_QUIET_ALERTS = ["military", "close_aircraft", "overhead", *NOTABLE_GROUPS, "new_type"]
 # How long the "Snooze" button on a notification silences that kind of alert;
 # 0 = no snooze button
 CONF_SNOOZE_MINUTES = "snooze_minutes"

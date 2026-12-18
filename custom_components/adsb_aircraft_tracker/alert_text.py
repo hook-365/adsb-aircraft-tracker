@@ -22,13 +22,15 @@ TOKENS: dict[str, str] = {
     "direction": "where it is from home, e.g. northwest",
     "heading": "where it is going, e.g. south",
     "trend": "↗️ climbing, ↘️ descending, → level",
-    "emoji": "icon for the alert or aircraft (🚁 🛫 🛬 🛩️ ✈️ 🪖 ⬆️ ⚠️ ⭐ 🚑 🚓 🏛️ 🔥 ⚓)",
+    "emoji": "icon for the alert or aircraft (🚁 🛫 🛬 🛩️ ✈️ 🪖 ⬆️ ⚠️ ⭐ 🚑 🚓 🏛️ 🔥 ⚓ 🆕)",
     "group": "Air ambulance, Police, Government, Firefighting or Coast guard (notable aircraft)",
     "angle": "degrees from straight up (overhead alert)",
     "where": "e.g. \"13° from straight up\" (overhead alert)",
     "squawk": "squawk code (emergency alert)",
     "emergency": "GENERAL EMERGENCY, RADIO FAILURE or HIJACK (emergency alert)",
     "reasons": "why it was flagged (military alert)",
+    "type_code": "ICAO type code, e.g. B738 (new type alert)",
+    "types_seen": "how many different types the logbook holds (new type alert)",
 }
 
 # Templates that reproduce the built-in wording; the options dialog is
@@ -69,6 +71,12 @@ NOTABLE_MESSAGE = (
     "{type} • {speed}{speed_unit}\nTail: {tail}\nOperator: {operator}"
 )
 DEFAULTS.update({group: (title, NOTABLE_MESSAGE) for group, title in NOTABLE_TITLES.items()})
+
+# A type the logbook has never seen before
+DEFAULTS["new_type"] = (
+    "🆕 NEW AIRCRAFT TYPE",
+    "🆕 First {type} your receiver has seen\n{name} at {altitude}{altitude_unit} {trend} {distance} away\nTail: {tail}\nOperator: {operator}\nType number {types_seen} in your logbook",
+)
 
 _TOKEN_RE = re.compile(r"\{([a-z_]+)\}")
 

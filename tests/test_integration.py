@@ -20,9 +20,22 @@ from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import (
     async_capture_events,
     async_fire_time_changed,
+    async_mock_service,
 )
 
+from custom_components.adsb_aircraft_tracker import alert_text
+from custom_components.adsb_aircraft_tracker import sensor as sensor_module
+
 from custom_components.adsb_aircraft_tracker.const import (
+    CONF_CLOSE_AIRCRAFT_ENABLED,
+    CONF_EMERGENCY_NOTIFICATIONS,
+    CONF_MILITARY_NOTIFICATIONS,
+    CONF_NEW_TYPE_NOTIFICATIONS,
+    CONF_NOTIFICATION_DEVICE,
+    CONF_QUIET_ENABLED,
+    CONF_QUIET_END,
+    CONF_QUIET_START,
+    EVENT_ALERT,
     CONF_DISTANCE_LIMIT,
     CONF_LOGBOOK_ENABLED,
     CONF_LOGBOOK_RETENTION_DAYS,
@@ -30,7 +43,7 @@ from custom_components.adsb_aircraft_tracker.const import (
     DOMAIN,
     EVENT_NEW_TYPE,
 )
-from custom_components.adsb_aircraft_tracker.logbook import Logbook
+from custom_components.adsb_aircraft_tracker.aircraft_logbook import Logbook
 from custom_components.adsb_aircraft_tracker.sensor import LOGBOOK_SENSORS
 
 from .conftest import AIRCRAFT, FEEDER_URL, coordinator_of, make_entry, setup_entry
@@ -41,6 +54,17 @@ def entity_id(hass, entry, sensor_type: str) -> str | None:
     return er.async_get(hass).async_get_entity_id(
         "sensor", DOMAIN, f"{entry.entry_id}_{sensor_type}"
     )
+
+
+async def setup_logbook(hass, feeder, **options):
+    """Set up with the logbook on, then poll once more with every aircraft
+    moved a little: the furthest record needs a second position to confirm
+    the first."""
+    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True, **options})
+    feeder([{**a, "lon": a["lon"] + 0.001} if "lon" in a else a for a in AIRCRAFT])
+    await coordinator_of(hass, entry).async_refresh()
+    await hass.async_block_till_done()
+    return entry
 
 
 def logbook_path(hass, entry) -> str:
@@ -166,7 +190,7 @@ async def test_logbook_is_off_by_default(hass, feeder):
 
 async def test_logbook_sensors(hass, feeder):
     hass.config.units = US_CUSTOMARY_SYSTEM
-    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    entry = await setup_logbook(hass, feeder)
 
     unique = hass.states.get(entity_id(hass, entry, "logbook_unique_today"))
     assert unique.state == str(len(AIRCRAFT))
@@ -194,9 +218,7 @@ async def test_logbook_sensors(hass, feeder):
 
 
 async def test_logbook_records_in_metric(hass, feeder):
-    entry = await setup_entry(
-        hass, **{CONF_LOGBOOK_ENABLED: True, CONF_UNITS: "metric"}
-    )
+    entry = await setup_logbook(hass, feeder, **{CONF_UNITS: "metric"})
 
     furthest = hass.states.get(entity_id(hass, entry, "logbook_record_furthest"))
     assert float(furthest.state) == pytest.approx(111.2, abs=0.3)
@@ -207,7 +229,7 @@ async def test_logbook_records_in_metric(hass, feeder):
 
 
 async def test_logbook_is_written_once_a_minute(hass, feeder):
-    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    entry = await setup_logbook(hass, feeder)
     path = logbook_path(hass, entry)
     # The poll itself only updates memory
     assert count(path, "sightings") == 0
@@ -244,7 +266,7 @@ async def test_logbook_is_written_when_home_assistant_stops(hass, feeder, caplog
 
 
 async def test_failed_logbook_write_is_retried(hass, feeder, caplog):
-    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    entry = await setup_logbook(hass, feeder)
     coordinator = coordinator_of(hass, entry)
     path = logbook_path(hass, entry)
 
@@ -262,7 +284,7 @@ async def test_failed_logbook_write_is_retried(hass, feeder, caplog):
 
 
 async def test_logbook_survives_a_restart(hass, feeder):
-    entry = await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    entry = await setup_logbook(hass, feeder)
     feeder([])  # nothing in the air after the restart
 
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -407,3 +429,166 @@ async def test_options_units_step(hass, feeder):
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert coordinator_of(hass, entry).get_distance_unit() == "nm"
+
+
+# -- new-type alert ---------------------------------------------------------
+NEW_TYPE_PLANE = {
+    "hex": "a00011", "flight": "NASA1", "r": "N801NA", "t": "GLF3",
+    "lat": 33.0, "lon": -117.2, "alt_baro": 41000, "gs": 430,
+}
+
+
+async def _new_type_setup(hass, feeder, freezer, **options):
+    """Logbook on since 1 June, now 5 June (baseline over), phone registered."""
+    freezer.move_to("2026-06-01 12:00:00+00:00")
+    calls = async_mock_service(hass, "notify", "mobile_app_test")
+    entry = await setup_entry(
+        hass,
+        **{
+            CONF_LOGBOOK_ENABLED: True,
+            CONF_NOTIFICATION_DEVICE: ["mobile_app_test"],
+            # Keep the other alerts out of the way
+            CONF_MILITARY_NOTIFICATIONS: False,
+            CONF_CLOSE_AIRCRAFT_ENABLED: False,
+            CONF_EMERGENCY_NOTIFICATIONS: False,
+            **options,
+        },
+    )
+    freezer.move_to("2026-06-05 18:00:00+00:00")
+    return entry, calls
+
+
+async def _poll(hass, entry, feeder, aircraft):
+    feeder(aircraft)
+    await coordinator_of(hass, entry).async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_new_type_alert(hass, feeder, freezer):
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entry, calls = await _new_type_setup(
+        hass, feeder, freezer, **{CONF_NEW_TYPE_NOTIFICATIONS: True}
+    )
+    alerts = async_capture_events(hass, EVENT_ALERT)
+
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+
+    assert len(calls) == 1
+    assert calls[0].data["title"] == "🆕 NEW AIRCRAFT TYPE"
+    message = calls[0].data["message"]
+    assert "your receiver has seen" in message
+    assert "NASA1 at 41,000ft" in message
+    assert "Tail: N801NA" in message
+    assert "Type number 5 in your logbook" in message
+    assert len(alerts) == 1
+    assert alerts[0].data["kind"] == "new_type"
+    assert alerts[0].data["aircraft_type"] == "GLF3"
+    assert alerts[0].data["types_seen"] == 5
+    assert alerts[0].data["notified"] is True
+
+    # Still there on the next poll: no second alert
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+    assert len(calls) == 1
+
+
+async def test_new_type_alert_is_off_by_default(hass, feeder, freezer):
+    entry, calls = await _new_type_setup(hass, feeder, freezer)
+    events = async_capture_events(hass, EVENT_NEW_TYPE)
+
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+
+    assert calls == []
+    assert len(events) == 1  # the plain event still fires
+
+
+async def test_new_type_alert_waits_for_the_baseline(hass, feeder, freezer):
+    entry, calls = await _new_type_setup(
+        hass, feeder, freezer, **{CONF_NEW_TYPE_NOTIFICATIONS: True}
+    )
+    freezer.move_to("2026-06-02 18:00:00+00:00")
+
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+
+    assert calls == []
+
+
+async def test_new_type_alert_custom_wording(hass, feeder, freezer):
+    entry, calls = await _new_type_setup(
+        hass, feeder, freezer,
+        **{
+            CONF_NEW_TYPE_NOTIFICATIONS: True,
+            "new_type_title": "New: {type_code}",
+            "new_type_message": "{name} is type #{types_seen}",
+        },
+    )
+
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+
+    assert calls[0].data["title"] == "New: GLF3"
+    assert calls[0].data["message"] == "NASA1 is type #5"
+
+
+async def test_new_type_alert_stays_quiet_in_quiet_hours(hass, feeder, freezer):
+    entry, calls = await _new_type_setup(
+        hass, feeder, freezer,
+        **{
+            CONF_NEW_TYPE_NOTIFICATIONS: True,
+            CONF_QUIET_ENABLED: True,
+            CONF_QUIET_START: "00:00:00",
+            CONF_QUIET_END: "23:59:00",
+        },
+    )
+    alerts = async_capture_events(hass, EVENT_ALERT)
+
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+
+    assert calls == []
+    assert alerts[0].data["notified"] is False
+    assert alerts[0].data["muted_by"] == "quiet_hours"
+
+
+async def test_new_type_alert_can_be_snoozed(hass, feeder, freezer):
+    entry, calls = await _new_type_setup(
+        hass, feeder, freezer, **{CONF_NEW_TYPE_NOTIFICATIONS: True}
+    )
+    manager = hass.data[DOMAIN][entry.entry_id]["notification_manager"]
+    await manager.async_snooze(["new_type"], 30)
+
+    await _poll(hass, entry, feeder, [NEW_TYPE_PLANE])
+
+    # Only the "alerts snoozed" notice went out
+    assert [call.data["title"] for call in calls] == ["🔕 Alerts snoozed"]
+
+
+async def test_options_logbook_step_new_type_alert(hass, feeder):
+    entry = await setup_entry(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"config_area": "logbook"}
+    )
+    default_title, default_message = alert_text.DEFAULTS["new_type"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_LOGBOOK_ENABLED: True,
+            CONF_LOGBOOK_RETENTION_DAYS: 90,
+            CONF_NEW_TYPE_NOTIFICATIONS: True,
+            "new_type_title": "My title",
+            "new_type_message": default_message,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_NEW_TYPE_NOTIFICATIONS] is True
+    assert entry.options["new_type_title"] == "My title"
+    # Left as pre-filled: stored as "built-in"
+    assert entry.options["new_type_message"] == ""
+
+
+def test_no_module_named_after_a_home_assistant_platform():
+    """Home Assistant's Logbook loads `logbook.py` from every integration and
+    expects async_describe_events() in it (an error at every start, 1.13.0)."""
+    component = os.path.dirname(sensor_module.__file__)
+    assert not os.path.exists(os.path.join(component, "logbook.py"))

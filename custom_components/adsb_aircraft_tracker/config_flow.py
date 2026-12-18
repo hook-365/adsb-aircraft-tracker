@@ -65,6 +65,8 @@ from .const import (
     DEFAULT_LOGBOOK_RETENTION_DAYS,
     MAX_LOGBOOK_RETENTION_DAYS,
     LOGBOOK_BASELINE_DAYS,
+    CONF_NEW_TYPE_NOTIFICATIONS,
+    DEFAULT_NEW_TYPE_NOTIFICATIONS,
     DEFAULT_NOTABLE_NOTIFICATIONS,
     NOTABLE_ALERT_OPTIONS,
     NOTABLE_GROUPS,
@@ -757,10 +759,18 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_logbook(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """The logbook: on/off and how long to keep the per-day rows."""
+        """The logbook: on/off, how long to keep the per-day rows, and the
+        new-type alert with its wording."""
         current_options = self.config_entry.options
+        title_key, message_key = ALERT_TEXT_OPTIONS["new_type"]
+        default_title, default_message = alert_text.DEFAULTS["new_type"]
 
         if user_input is not None:
+            # As in the wording dialogs: a cleared field, or one left as
+            # pre-filled, is stored as "" = the built-in text
+            for key, default in ((title_key, default_title), (message_key, default_message)):
+                text = (user_input.get(key) or "").strip()
+                user_input[key] = "" if text == default else text
             return self.async_create_entry(
                 title="", data={**current_options, **user_input}
             )
@@ -778,6 +788,20 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             ): vol.All(
                 vol.Coerce(int), vol.Range(min=1, max=MAX_LOGBOOK_RETENTION_DAYS)
             ),
+            vol.Optional(
+                CONF_NEW_TYPE_NOTIFICATIONS,
+                default=current_options.get(
+                    CONF_NEW_TYPE_NOTIFICATIONS, DEFAULT_NEW_TYPE_NOTIFICATIONS
+                ),
+            ): bool,
+            vol.Optional(
+                title_key,
+                description={"suggested_value": current_options.get(title_key) or default_title},
+            ): str,
+            vol.Optional(
+                message_key,
+                description={"suggested_value": current_options.get(message_key) or default_message},
+            ): TextSelector(TextSelectorConfig(multiline=True)),
         })
         return self.async_show_form(
             step_id="logbook",

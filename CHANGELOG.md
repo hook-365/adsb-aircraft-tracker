@@ -10,6 +10,29 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **New type alert.** With the logbook on, tick **Notify me about new
+  aircraft types** in **CONFIGURE → Logbook** to get a notification the first
+  time your receiver picks up a type. It is an alert kind of its own
+  (`new_type`): its own title and message, its own tick in quiet hours (quiet
+  at night by default), its own Snooze button and an
+  `adsb_aircraft_tracker_alert` event. Off by default; like the
+  `adsb_aircraft_tracker_new_type` event, it waits for the first three days
+  of logging
+  ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)).
+
+### Changed
+- **Logbook: the furthest record needs a second position.** A position only
+  counts once the next position of the same aircraft confirms it, so one
+  wrongly decoded position can no longer become a permanent record. A record
+  already set by such a position is not removed.
+
+### Fixed
+- **Logbook:** Home Assistant no longer logs `module ... logbook has no
+  attribute 'async_describe_events'` at every start (1.13.0). The
+  integration's `logbook.py` was mistaken for a plug-in to Home Assistant's
+  own Logbook; it is now `aircraft_logbook.py`.
+
 ## [1.13.0] - 2026-12-18
 
 ### Added

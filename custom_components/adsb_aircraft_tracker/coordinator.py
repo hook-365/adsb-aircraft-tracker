@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import notable
-from .logbook import Logbook, NewType, position_is_derived
+from .aircraft_logbook import Logbook, NewType, position_is_derived
 from .geo import distance_and_bearing
 from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 
@@ -159,6 +159,9 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             config.get(CONF_LOGBOOK_RETENTION_DAYS, DEFAULT_LOGBOOK_RETENTION_DAYS)
         )
         self.logbook: Logbook | None = None
+        # Types first seen in this poll, for the notification manager's
+        # new-type alert (it runs later in the same poll)
+        self.new_types: list[NewType] = []
 
         # Set by __init__ after setup; routes fill the route_* attributes
         self.route_client = None
@@ -439,6 +442,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
 
     def _log(self, aircraft_list: list[dict[str, Any]]) -> None:
         """Add this poll to the logbook and announce new types."""
+        self.new_types = []
         if self.logbook is None:
             return
         try:
@@ -446,6 +450,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception:
             _LOGGER.exception("Logbook update failed")
             return
+        self.new_types = new_types
         for new_type in new_types:
             self._fire_new_type(new_type)
 

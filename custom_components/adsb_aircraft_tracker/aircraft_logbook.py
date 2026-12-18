@@ -9,10 +9,15 @@ Stored per ICAO hex per local day: first/last seen, callsign, registration,
 type code, closest distance, lowest altitude, military/notable category,
 whether the position came from MLAT/TIS-B, and the hours it was seen in.
 Per type code: when and by which airframe it was first seen. Records:
-furthest position (ADS-B positions only) and lowest aircraft overhead.
+furthest position (ADS-B positions only, and only once a second position
+of the same aircraft confirms it) and lowest aircraft overhead.
 No positions or tracks are stored, and nothing about the receiver location.
 
 Units are the integration's storage units: statute miles and feet.
+
+Not named logbook.py: Home Assistant's own Logbook loads a module of that
+name from every integration as a platform and expects
+async_describe_events() in it.
 """
 from __future__ import annotations
 
@@ -25,6 +30,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from .geo import distance_and_bearing
+
 _LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -33,6 +40,16 @@ SCHEMA_VERSION = 1
 OVERHEAD_RADIUS_MI = 2.0
 # How many of the latest new types the types-seen sensor lists
 LATEST_TYPES = 10
+# A new "furthest" record must be confirmed: the same aircraft, seen again
+# within this many seconds, a believable distance from where it was. One
+# wrongly decoded position puts an aircraft hundreds of miles away for a
+# poll or two (the feeder repeats it until the next position arrives), and
+# a record is never replaced by a smaller value.
+CONFIRM_MAX_AGE_S = 120
+# Fastest believable aircraft, miles per second (about 800 knots)...
+CONFIRM_MAX_SPEED_MI_S = 0.26
+# ...plus this much slack for rounding and position age
+CONFIRM_SLACK_MI = 3.0
 # readsb "type" values whose position is not the aircraft's own ADS-B report
 _DERIVED_SOURCES = ("mlat", "tisb", "mode_s", "other", "adsc")
 
@@ -177,6 +194,9 @@ class Logbook:
         # one); the next flush writes them first, then prunes and reloads
         # the counts
         self._closed_days: list[tuple[str, dict[str, Sighting]]] = []
+        # hex -> (time, latitude, longitude) of the last ADS-B position that
+        # differed from the one before. Memory only, never written.
+        self._last_position: dict[str, tuple[int, float, float]] = {}
         self.ready = False
 
     # -- setup ------------------------------------------------------------
@@ -285,6 +305,7 @@ class Logbook:
         ts = int(now.timestamp())
         hour_bit = 1 << now.hour
         announce: list[NewType] = []
+        positions: dict[str, tuple[int, float, float]] = {}
         for aircraft in aircraft_list:
             hex_code = (aircraft.get("hex") or "").lower()
             if not hex_code:
@@ -327,14 +348,46 @@ class Logbook:
 
             # Records come from the aircraft's own ADS-B position only:
             # MLAT and TIS-B positions are less precise
-            has_position = aircraft.get("latitude") is not None
+            lat, lon = aircraft.get("latitude"), aircraft.get("longitude")
+            has_position = lat is not None
             if has_position and not derived and distance is not None:
-                self._note_record("furthest", distance, ts, sighting, higher=True)
+                confirmed = False
+                if lon is not None:
+                    confirmed, positions[hex_code] = self._confirm_position(
+                        hex_code, ts, lat, lon
+                    )
+                if confirmed:
+                    self._note_record("furthest", distance, ts, sighting, higher=True)
                 if airborne and distance <= OVERHEAD_RADIUS_MI:
                     self._note_record(
                         "lowest_overhead", altitude, ts, sighting, higher=False
                     )
+        # Only aircraft in this poll are remembered
+        self._last_position = positions
         return announce
+
+    def _confirm_position(
+        self, hex_code: str, ts: int, lat: float, lon: float
+    ) -> tuple[bool, tuple[int, float, float]]:
+        """Is this position believable, going by the aircraft's last one?
+
+        Returns (confirmed, the position to remember). Confirmed means it
+        moved, and no further than an aircraft can fly in the time between.
+        An unchanged position proves nothing (the feeder repeats the last
+        one it decoded), so the earlier one stays the reference.
+        """
+        previous = self._last_position.get(hex_code)
+        current = (ts, lat, lon)
+        if previous is None:
+            return False, current
+        prev_ts, prev_lat, prev_lon = previous
+        age = ts - prev_ts
+        if age > CONFIRM_MAX_AGE_S:
+            return False, current
+        if (prev_lat, prev_lon) == (lat, lon):
+            return False, previous
+        moved, _ = distance_and_bearing(prev_lat, prev_lon, lat, lon)
+        return moved <= CONFIRM_SLACK_MI + CONFIRM_MAX_SPEED_MI_S * max(age, 0), current
 
     def _note_type(self, sighting: Sighting, ts: int) -> NewType | None:
         type_code = sighting.type_code

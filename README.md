@@ -11,6 +11,12 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 ## What's New
 
+**1.14.0 — New type alert.** With the [logbook](#logbook) on, tick **Notify
+me about new aircraft types** in **CONFIGURE → Logbook** and your phone tells
+you the first time your receiver picks up a type, with its own wording, quiet
+hours and snooze. The furthest record now ignores a single wrongly decoded
+position.
+
 **1.13.0 — Logbook: what your receiver has seen.** Turn on
 **CONFIGURE → Logbook** and the integration keeps a small local history:
 unique aircraft today (per hour, yesterday, the last seven days, your busiest
@@ -428,7 +434,7 @@ These five only exist while **Logbook** is turned on in the options; see [Logboo
 - **Attributes**: `types`, in the same shape as `latest` above
 
 #### `sensor.adsb_record_furthest`
-- **Value**: the furthest aircraft position received, in your distance unit. ADS-B positions only: MLAT and TIS-B positions are less precise and don't count
+- **Value**: the furthest aircraft position received, in your distance unit. ADS-B positions only: MLAT and TIS-B positions are less precise and don't count. A position only counts once the next position of the same aircraft confirms it, so a single wrongly decoded position can't set the record
 - **Attributes**: `hex`, `registration`, `callsign`, `aircraft_type` and `when`
 
 #### `sensor.adsb_record_lowest_overhead`
@@ -584,7 +590,7 @@ Every alert also fires an `adsb_aircraft_tracker_alert` event, so automations ca
 
 | Field | Content |
 |-------|---------|
-| `kind` | `military`, `close_aircraft`, `overhead`, `emergency`, `watchlist`, or a [notable aircraft](#notable-aircraft) group: `ems`, `police`, `government`, `fire`, `coastguard` |
+| `kind` | `military`, `close_aircraft`, `overhead`, `emergency`, `watchlist`, or a [notable aircraft](#notable-aircraft) group: `ems`, `police`, `government`, `fire`, `coastguard`, or `new_type` (the [logbook](#logbook)'s new type alert) |
 | `title`, `message` | the notification text, with your own wording if you set one |
 | `notified` | `true` when a notification was sent |
 | `muted_by` | `quiet_hours` or `snooze` when it was silenced, otherwise empty |
@@ -608,7 +614,9 @@ Turn on **CONFIGURE → Logbook** to keep a small local history of the aircraft 
 - The data lives in a SQLite file per feeder, `adsb_aircraft_tracker/logbook_<entry id>.db` in your configuration folder, written once a minute and when the integration unloads. Per-day rows older than **Keep per-day details for** (default 90 days) are deleted; the types and records are kept. A busy receiver logs about 2,000 airframes a day.
 - Turning the option off removes the [logbook sensors](#logbook-sensors) but keeps the file. Removing the integration deletes it.
 
-A type seen for the first time fires an `adsb_aircraft_tracker_new_type` event with `aircraft_type`, `description`, `hex`, `registration`, `callsign` and `entry_id`. It only fires after the first three days of logging, so the first days don't announce every airliner. For example:
+**New type alert.** Tick **Notify me about new aircraft types** in **CONFIGURE → Logbook** to get a notification the first time your receiver picks up a type, on the devices you chose for the other alerts. It is an alert like the rest: its own title and message (in the same dialog; the [placeholders](#your-own-wording) work, plus `{type_code}` and `{types_seen}`), its own tick under [quiet hours](#quiet-hours-and-snooze) (quiet at night by default), its own Snooze button, and an `adsb_aircraft_tracker_alert` event with `kind: new_type`. Off by default, and like the event below it waits for the first three days of logging.
+
+For your own automations, a type seen for the first time also fires an `adsb_aircraft_tracker_new_type` event with `aircraft_type`, `description`, `hex`, `registration`, `callsign` and `entry_id`. It only fires after the first three days of logging, so the first days don't announce every airliner. For example:
 
 ```yaml
 automation:

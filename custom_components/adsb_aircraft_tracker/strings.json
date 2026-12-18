@@ -151,14 +151,19 @@
       },
       "logbook": {
         "title": "Logbook",
-        "description": "Keep a small local history of the aircraft this receiver has seen: how many different aircraft passed today, which types it picked up for the first time, and your personal records. It logs exactly what the integration tracks (after the range limit), in a SQLite file in your configuration folder, written once a minute. Positions and tracks are not stored, only distances.\n\nWith this on, five sensors appear: unique aircraft today, types seen, new types today, furthest aircraft and lowest aircraft overhead. A type seen for the first time fires the `adsb_aircraft_tracker_new_type` event, but only after the first {baseline_days} days of logging, so the first days don't announce every airliner.",
+        "description": "Keep a small local history of the aircraft this receiver has seen: how many different aircraft passed today, which types it picked up for the first time, and your personal records. It logs exactly what the integration tracks (after the range limit), in a SQLite file in your configuration folder, written once a minute. Positions and tracks are not stored, only distances.\n\nWith this on, five sensors appear: unique aircraft today, types seen, new types today, furthest aircraft and lowest aircraft overhead.\n\nA type seen for the first time fires the `adsb_aircraft_tracker_new_type` event and, if you turn it on below, sends a notification. Both only start after the first {baseline_days} days of logging, so the first days don't announce every airliner.",
         "data": {
           "logbook_enabled": "📒 Keep a logbook",
-          "logbook_retention_days": "Keep per-day details for (days)"
+          "logbook_retention_days": "Keep per-day details for (days)",
+          "new_type_notifications": "🆕 Notify me about new aircraft types",
+          "new_type_title": "🆕 New type alert title",
+          "new_type_message": "🆕 New type alert message"
         },
         "data_description": {
           "logbook_enabled": "Off by default. Turning it off removes the sensors but keeps the file, so turning it on again continues where it stopped. Removing the integration deletes the file.",
-          "logbook_retention_days": "Per-aircraft rows older than this are deleted. The list of types seen and the records are always kept. A busy receiver logs about 2,000 aircraft a day."
+          "logbook_retention_days": "Per-aircraft rows older than this are deleted. The list of types seen and the records are always kept. A busy receiver logs about 2,000 aircraft a day.",
+          "new_type_notifications": "Sent to the devices chosen under Notifications & Alerts, the first time your receiver picks up a type. It has its own tick under Quiet Hours & Snooze (quiet at night by default) and its own Snooze button.",
+          "new_type_message": "Clear a field to go back to the built-in wording. The placeholders of the Alert Wording page work here, plus `{type_code}` (e.g. B738) and `{types_seen}` (how many types your logbook holds)."
         }
       },
       "quiet_hours": {
@@ -241,7 +246,8 @@
         "police": "🚓 Police alert",
         "government": "🏛️ Government alert",
         "fire": "🔥 Firefighting alert",
-        "coastguard": "⚓ Coast guard alert"
+        "coastguard": "⚓ Coast guard alert",
+        "new_type": "🆕 New aircraft type alert"
       }
     }
   },

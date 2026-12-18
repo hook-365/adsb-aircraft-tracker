@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from custom_components.adsb_aircraft_tracker.logbook import (
+from custom_components.adsb_aircraft_tracker.aircraft_logbook import (
     Logbook,
     position_is_derived,
 )
@@ -34,6 +34,15 @@ def plane(hex_code: str = "a00001", **fields) -> dict:
         "alert_category": None,
         **fields,
     }
+
+
+def track(book: Logbook, when: datetime, hex_code: str = "a00001", **fields) -> None:
+    """Two polls ten seconds apart with the aircraft moved a little, which
+    is what it takes for a position to count towards the furthest record."""
+    book.observe([plane(hex_code, **fields)], when)
+    book.observe(
+        [plane(hex_code, **{"latitude": 1.001, **fields})], when + timedelta(seconds=10)
+    )
 
 
 def rows(path, sql: str) -> list[tuple]:
@@ -102,9 +111,9 @@ def test_unknown_tail_does_not_replace_a_known_one(logbook):
 
 # -- records ----------------------------------------------------------------
 def test_furthest_record(logbook):
-    logbook.observe([plane("a00001", distance_mi=50.0)], DAY1)
-    logbook.observe([plane("a00002", distance_mi=120.0, tail="N2")], DAY1)
-    logbook.observe([plane("a00003", distance_mi=80.0)], DAY1)
+    track(logbook, DAY1, "a00001", distance_mi=50.0)
+    track(logbook, DAY1, "a00002", distance_mi=120.0, tail="N2")
+    track(logbook, DAY1, "a00003", distance_mi=80.0)
 
     record = logbook.records["furthest"]
     assert record.value == 120.0
@@ -113,12 +122,45 @@ def test_furthest_record(logbook):
 
 
 def test_furthest_record_ignores_mlat_and_missing_positions(logbook):
-    logbook.observe([plane("a00001", distance_mi=50.0)], DAY1)
-    logbook.observe([plane("a00002", distance_mi=300.0, position_derived=True)], DAY1)
-    logbook.observe([plane("a00003", distance_mi=200.0, latitude=None)], DAY1)
+    track(logbook, DAY1, "a00001", distance_mi=50.0)
+    track(logbook, DAY1, "a00002", distance_mi=300.0, position_derived=True)
+    track(logbook, DAY1, "a00003", distance_mi=200.0, latitude=None)
 
     assert logbook.records["furthest"].value == 50.0
     assert logbook.today["a00002"].derived_position is True
+
+
+def test_furthest_record_needs_a_second_position(logbook):
+    """One wrongly decoded position must not become a permanent record."""
+    track(logbook, DAY1, "a00001", distance_mi=50.0)
+    later = DAY1 + timedelta(minutes=1)
+
+    # Seen once only
+    logbook.observe([plane("a00002", distance_mi=900.0)], later)
+    assert logbook.records["furthest"].value == 50.0
+
+    # The feeder repeats the same position until a new one arrives
+    logbook.observe([plane("a00002", distance_mi=900.0)], later + timedelta(seconds=10))
+    logbook.observe([plane("a00002", distance_mi=900.0)], later + timedelta(seconds=20))
+    assert logbook.records["furthest"].value == 50.0
+
+    # It then turns up where it really is: a jump no aircraft can make
+    logbook.observe(
+        [plane("a00002", distance_mi=40.0, latitude=9.0)], later + timedelta(seconds=30)
+    )
+    assert logbook.records["furthest"].value == 50.0
+    assert logbook.records["furthest"].hex == "a00001"
+
+
+def test_furthest_record_is_not_confirmed_by_an_old_position(logbook):
+    logbook.observe([plane(distance_mi=70.0)], DAY1)
+    # Gone for a poll, so the earlier position is forgotten
+    logbook.observe([], DAY1 + timedelta(seconds=10))
+    logbook.observe([plane(distance_mi=70.0, latitude=1.001)], DAY1 + timedelta(seconds=20))
+    assert "furthest" not in logbook.records
+
+    logbook.observe([plane(distance_mi=70.5, latitude=1.002)], DAY1 + timedelta(seconds=30))
+    assert logbook.records["furthest"].value == 70.5
 
 
 def test_lowest_overhead_record(logbook):
@@ -219,7 +261,7 @@ def test_busiest_day_is_none_before_anything_is_seen(logbook):
 def test_old_days_are_pruned_but_types_and_records_stay(path):
     book = Logbook(path, retention_days=2, baseline_days=3)
     book.load(DAY1)
-    book.observe([plane("a00001")], DAY1)
+    track(book, DAY1)
     flush(book)
 
     later = DAY1 + timedelta(days=3)
@@ -253,12 +295,10 @@ def test_nothing_is_written_before_a_flush(logbook, path):
 
 def test_reload_from_disk(logbook, path):
     logbook.observe(
-        [
-            plane("a00001", distance_mi=1.0, altitude_ft=2000, alert_category="police"),
-            plane("a00002", distance_mi=90.0, aircraft_type="A320"),
-        ],
+        [plane("a00001", distance_mi=1.0, altitude_ft=2000, alert_category="police")],
         DAY1,
     )
+    track(logbook, DAY1, "a00002", distance_mi=90.0, aircraft_type="A320")
     flush(logbook)
 
     book = Logbook(path, retention_days=90, baseline_days=3)
@@ -301,7 +341,8 @@ def test_an_empty_snapshot_writes_nothing(logbook, path):
 
 
 def test_failed_write_is_kept_for_the_next_flush(logbook, path):
-    logbook.observe([plane("a00001"), plane("a00002", aircraft_type="A320")], DAY1)
+    track(logbook, DAY1, "a00001")
+    logbook.observe([plane("a00002", aircraft_type="A320")], DAY1)
     snap = logbook.snapshot()
     # The write failed ("database is locked"): the coordinator hands it back
     logbook.requeue(snap)
