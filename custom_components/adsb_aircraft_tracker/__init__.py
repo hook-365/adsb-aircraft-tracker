@@ -173,9 +173,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         )
         # Home Assistant does not unload entries when it stops, so write the
-        # last minute here
+        # last minute here. Not async_listen_once: that removes itself when
+        # it fires, and the unsubscribe on a later unload would log an error
         entry.async_on_unload(
-            hass.bus.async_listen_once(
+            hass.bus.async_listen(
                 EVENT_HOMEASSISTANT_STOP, coordinator.async_flush_logbook
             )
         )

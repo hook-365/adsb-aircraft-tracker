@@ -11,6 +11,17 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 ## What's New
 
+**1.13.0 — Logbook: what your receiver has seen.** Turn on
+**CONFIGURE → Logbook** and the integration keeps a small local history:
+unique aircraft today (per hour, yesterday, the last seven days, your busiest
+day), every type seen, new types today, and records for the furthest aircraft
+and the lowest one overhead. A type seen for the first time fires an event
+you can automate on. Off by default, and nothing leaves Home Assistant. See
+[Logbook](#logbook). Thanks to
+[@the-cyberspace](https://github.com/the-cyberspace), who proposed it, wrote
+it and tested it on their own receiver, and who also fixed **Units:
+Automatic** so it follows a metric Home Assistant.
+
 **1.12.0 — Notable aircraft: police, air ambulance, government, firefighting
 and coast guard.** Turn it on in **CONFIGURE → Notable Aircraft** and the
 integration recognises these aircraft by ICAO hex code from
@@ -1091,6 +1102,8 @@ This integration uses the following open-source databases and APIs:
 - **[plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)** by sdr-enthusiasts and its contributors - the police, air ambulance, government, firefighting and coast guard aircraft behind the optional notable-aircraft groups. Made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/); the integration downloads it to your Home Assistant at runtime and does not redistribute it
 - **ICAO Aircraft Types Database** - Comprehensive aircraft type information for 85,000+ aircraft models
 - **[adsb.im](https://adsb.im)** - Flight route API for origin/destination airport lookups
+
+The logbook (unique aircraft per day, types seen, records) was proposed and written by [@the-cyberspace](https://github.com/the-cyberspace) ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)), along with the fix for automatic units on metric systems.
 
 Voice/Assist support was inspired by [@nwithan8](https://github.com/nwithan8)'s [tutorial and concept](https://github.com/hook-365/adsb-aircraft-tracker/issues/1).
 
