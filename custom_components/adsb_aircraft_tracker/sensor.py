@@ -568,7 +568,7 @@ class ADSBLogbookUniqueTodaySensor(ADSBLogbookSensorBase):
     ICON = "mdi:airplane-clock"
     _attr_native_unit_of_measurement = "aircraft"
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _unrecorded_attributes = frozenset({"per_hour"})
+    _unrecorded_attributes = frozenset({"per_hour", "top_types"})
 
     @property
     def native_value(self) -> int:
@@ -586,6 +586,16 @@ class ADSBLogbookUniqueTodaySensor(ADSBLogbookSensorBase):
             "busiest_day": busiest[0] if busiest else None,
             "busiest_day_count": busiest[1] if busiest else None,
             "logging_since": logbook.start_day.isoformat(),
+            "top_types": [
+                {
+                    "aircraft_type": type_code,
+                    "description": self.coordinator.get_aircraft_type_info(
+                        type_code
+                    ).get("description"),
+                    "count": count,
+                }
+                for type_code, count in logbook.top_types()
+            ],
         }
 
 

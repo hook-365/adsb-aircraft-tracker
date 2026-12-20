@@ -8,6 +8,7 @@
  *   custom:adsb-closest-aircraft-card   the single closest aircraft, in detail
  *   custom:adsb-military-card           all-clear / military aircraft alert
  *   custom:adsb-stats-card              tracked count, closest, military, DB
+ *   custom:adsb-logbook-card            what the receiver has seen (logbook on)
  *
  * Aircraft the integration has put in a category (military, or with the
  * notable-aircraft option on: air ambulance, police, government, firefighting,
@@ -32,6 +33,12 @@ const ROLES = {
   military_details: /_military_aircraft_details$/,
   military_database_status: /_military_database_status$/,
   notable_aircraft: /_notable_aircraft$/,
+  // Only there while the logbook option is on
+  logbook_unique_today: /_unique_aircraft_today$/,
+  logbook_types_seen: /_types_seen$/,
+  logbook_new_types_today: /_new_types_today$/,
+  logbook_record_furthest: /_record_furthest$/,
+  logbook_record_lowest_overhead: /_record_lowest_overhead$/,
 };
 
 // alert_category -> [icon, name, color]
@@ -145,6 +152,8 @@ class AdsbBaseCard extends HTMLElement {
   static defaultTitle = "Aircraft";
   static extraSchema = [];
   static extraLabels = {};
+  // Shown when none of the watched entities exist
+  static missing = "No ADSB Aircraft Tracker entities found";
 
   setConfig(config) {
     this._config = { ...config };
@@ -185,7 +194,7 @@ class AdsbBaseCard extends HTMLElement {
     const found = this.constructor.watch.some((role) => this._ids[role]);
     const body = found
       ? this.renderBody(title)
-      : `<ha-card header="${esc(title)}"><div class="empty">No ADSB Aircraft Tracker entities found${this._config.device_id ? " for the selected tracker" : ""}.</div></ha-card>`;
+      : `<ha-card header="${esc(title)}"><div class="empty">${this.constructor.missing}${this._config.device_id ? " for the selected tracker" : ""}.</div></ha-card>`;
     this.shadowRoot.innerHTML = `${body}<style>${BASE_STYLE}${this.constructor.style || ""}</style>`;
     // Links (photo credits) open themselves, not the entity's more-info
     this.shadowRoot.querySelectorAll("a").forEach((el) => {
@@ -531,6 +540,182 @@ class AdsbStatsCard extends AdsbBaseCard {
   }
 }
 
+/* ----- Logbook ---------------------------------------------------------- */
+
+// "2026-12-18" is a local day; new Date("2026-12-18") would read it as UTC
+const localDay = (iso) => {
+  const [y, m, d] = String(iso).split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+
+class AdsbLogbookCard extends AdsbBaseCard {
+  static watch = ["logbook_unique_today", "logbook_types_seen", "logbook_new_types_today",
+    "logbook_record_furthest", "logbook_record_lowest_overhead"];
+  static defaultTitle = "Logbook";
+  static missing = "No logbook found: turn on Logbook in the integration's CONFIGURE menu";
+  static extraSchema = [
+    { name: "top_types", default: 5, selector: { number: { min: 0, max: 5, mode: "slider" } } },
+    { name: "latest_types", default: 5, selector: { number: { min: 0, max: 10, mode: "slider" } } },
+    { name: "records", default: true, selector: { boolean: {} } },
+  ];
+  static extraLabels = {
+    top_types: "Most common types today (0 hides them)",
+    latest_types: "Newest types to list (0 hides them)",
+    records: "Show the records",
+  };
+  static style = `
+    .today { display: flex; align-items: baseline; gap: 8px; padding: 0 16px; }
+    .big { font-size: 2.4em; font-weight: 700; line-height: 1.1; }
+    /* Hourly bars: one per local hour, the current hour in full color */
+    .bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; padding: 8px 16px 0; }
+    .bar { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; }
+    .bar i { display: block; width: 100%; border-radius: 2px 2px 0 0; background: var(--primary-color); opacity: 0.45; }
+    .bar.now i { opacity: 1; }
+    .bar.none i { background: var(--divider-color); opacity: 1; }
+    .axis { display: flex; justify-content: space-between; padding: 2px 16px 8px; font-size: 0.75em; color: var(--secondary-text-color); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; padding: 4px 16px 8px; }
+    .tile { padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color); min-width: 0; }
+    .num { font-size: 1.25em; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .label { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--secondary-text-color); }
+    .section { padding: 10px 16px 4px; font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--secondary-text-color); }
+    .row { display: flex; gap: 10px; align-items: baseline; padding: 4px 16px; }
+    .code { flex: none; width: 3.4em; font-weight: 600; }
+    .desc { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .side { flex: none; color: var(--secondary-text-color); font-size: 0.85em; white-space: nowrap; }
+    .share { position: relative; }
+    /* How common the type is today, behind its row */
+    .share::before { content: ""; position: absolute; left: 16px; bottom: 0; height: 2px; width: calc((100% - 32px) * var(--share)); background: var(--primary-color); opacity: 0.45; border-radius: 1px; }
+    .new { flex: none; padding: 0 6px; border-radius: 8px; font-size: 0.75em; font-weight: 600; background: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .note { padding: 4px 16px; color: var(--secondary-text-color); font-size: 0.85em; }
+    .end { height: 12px; }
+  `;
+
+  static getStubConfig(hass) {
+    return { ...super.getStubConfig(hass), top_types: 5, latest_types: 5, records: true };
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  _count(name, fallback, max) {
+    const n = Number(this._config[name] ?? fallback);
+    return Number.isFinite(n) ? Math.max(0, Math.min(Math.round(n), max)) : fallback;
+  }
+
+  // The time for today, the day for anything older
+  _time(iso) {
+    const when = new Date(iso);
+    if (!iso || Number.isNaN(when.getTime())) return "";
+    const lang = this._hass.locale?.language;
+    if (new Date().toDateString() === when.toDateString()) {
+      return when.toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
+    }
+    return when.toLocaleDateString(lang, { month: "short", day: "numeric", year: when.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  }
+
+  _record(role, label) {
+    const st = this._state(role);
+    if (!st) return "";
+    const known = st.state !== "unknown" && st.state !== "unavailable";
+    const a = st.attributes || {};
+    const who = [a.callsign || a.registration || (a.hex ? a.hex.toUpperCase() : null), a.aircraft_type]
+      .filter(Boolean).join(" · ");
+    const value = known
+      ? `<b>${esc(Number(st.state).toLocaleString(this._hass.locale?.language))} ${esc(a.unit_of_measurement || "")}</b>`
+      : `<span class="muted">none yet</span>`;
+    return `<div class="row" data-entity="${esc(st.entity_id)}">
+      <span class="desc">${label}: ${value}${known && who ? ` <span class="muted">${esc(who)}</span>` : ""}</span>
+      <span class="side">${known ? esc(this._time(a.when)) : ""}</span></div>`;
+  }
+
+  renderBody(title) {
+    const today = this._state("logbook_unique_today");
+    const types = this._state("logbook_types_seen");
+    if (!today || today.state === "unavailable") {
+      return `<ha-card header="${esc(title)}"><div class="empty">The logbook is not ready yet.</div></ha-card>`;
+    }
+    const a = today.attributes || {};
+    const lang = this._hass.locale?.language;
+    const num = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString(lang));
+
+    // Hourly bars up to the current hour; the hours still to come stay empty
+    const perHour = Array.isArray(a.per_hour) ? a.per_hour : [];
+    const peak = Math.max(1, ...perHour);
+    const hourNow = new Date().getHours();
+    const hourLabel = (h) => new Date(2000, 0, 1, h).toLocaleTimeString(lang, { hour: "numeric" });
+    const bars = Array.from({ length: 24 }, (_, h) => {
+      const n = Number(perHour[h]) || 0;
+      const cls = n ? (h === hourNow ? "bar now" : "bar") : "bar none";
+      const height = n ? Math.max(6, Math.round((n / peak) * 100)) : 2;
+      return `<div class="${cls}" title="${esc(hourLabel(h))}: ${esc(num(n))} aircraft"><i style="height: ${height}%"></i></div>`;
+    }).join("");
+
+    const tile = (value, label, entity) =>
+      `<div class="tile" data-entity="${esc(entity || "")}"><div class="num">${value}</div><div class="label">${label}</div></div>`;
+    // The day goes in the label: next to the number it is cut off on a phone
+    const busiestDay = a.busiest_day
+      ? ` · ${esc(localDay(a.busiest_day).toLocaleDateString(lang, { month: "short", day: "numeric" }))}` : "";
+    // A type the database has no name for comes with its code as description
+    const named = (t) => (t.description && t.description !== "Unknown aircraft" && t.description !== t.aircraft_type
+      ? t.description : "");
+
+    // Most common types today
+    const topCount = this._count("top_types", 5, 5);
+    const top = (Array.isArray(a.top_types) ? a.top_types : []).slice(0, topCount);
+    const topMax = Math.max(1, ...top.map((t) => Number(t.count) || 0));
+    const topRows = top.map((t) => `
+      <div class="row share" style="--share: ${(Number(t.count) || 0) / topMax}">
+        <span class="code">${esc(t.aircraft_type)}</span>
+        <span class="desc muted">${esc(named(t))}</span>
+        <span class="side">${esc(num(t.count))}</span>
+      </div>`).join("");
+
+    // Newest types, the ones announced today marked "new"
+    const latestCount = this._count("latest_types", 5, 10);
+    const newToday = new Set(
+      (this._state("logbook_new_types_today")?.attributes?.types || []).map((t) => t.aircraft_type));
+    const latest = (types?.attributes?.latest || []).slice(0, latestCount);
+    const latestRows = latest.map((t) => `
+      <div class="row" data-entity="${esc(types.entity_id)}">
+        <span class="code">${esc(t.aircraft_type)}</span>
+        <span class="desc muted">${esc(named(t) || t.registration || t.callsign || "")}</span>
+        ${newToday.has(t.aircraft_type) ? `<span class="new">new</span>` : ""}
+        <span class="side">${esc(this._time(t.first_seen))}</span>
+      </div>`).join("");
+    const baseline = types && types.attributes?.baseline_over === false
+      ? `<div class="note">Still getting to know your sky: new types are announced after the first three days.</div>` : "";
+
+    const records = this._config.records !== false
+      ? this._record("logbook_record_furthest", "Furthest") + this._record("logbook_record_lowest_overhead", "Lowest overhead")
+      : "";
+
+    return `
+      <ha-card>
+        <div class="header">
+          <div class="title">${esc(title)}</div>
+          <div class="muted">${a.logging_since ? `since ${esc(localDay(a.logging_since).toLocaleDateString(lang, { month: "short", day: "numeric", year: "numeric" }))}` : ""}</div>
+        </div>
+        <div class="today" data-entity="${esc(today.entity_id)}">
+          <span class="big">${esc(num(today.state))}</span><span class="muted">aircraft today</span>
+        </div>
+        <div class="bars" data-entity="${esc(today.entity_id)}">${bars}</div>
+        <div class="axis"><span>${esc(hourLabel(0))}</span><span>${esc(hourLabel(6))}</span><span>${esc(hourLabel(12))}</span><span>${esc(hourLabel(18))}</span><span>${esc(hourLabel(23))}</span></div>
+        <div class="grid">
+          ${tile(esc(num(a.yesterday)), "Yesterday", today.entity_id)}
+          ${tile(esc(num(a.last_7_days)), "7 days", today.entity_id)}
+          ${tile(esc(num(a.busiest_day_count)), `Busiest${busiestDay}`, today.entity_id)}
+          ${types ? tile(esc(num(types.state)), "Types seen", types.entity_id) : ""}
+        </div>
+        ${topRows ? `<div class="section">Most common today</div>${topRows}` : ""}
+        ${latestRows ? `<div class="section">Newest types</div>${latestRows}` : ""}
+        ${baseline}
+        ${records ? `<div class="section">Records</div>${records}` : ""}
+        <div class="end"></div>
+      </ha-card>`;
+  }
+}
+
 /* ----- Registration ----------------------------------------------------- */
 
 const CARDS = [
@@ -542,6 +727,8 @@ const CARDS = [
     "All-clear when quiet; lists military aircraft, with photos, when any are detected."],
   ["adsb-stats-card", AdsbStatsCard, "ADSB Stats",
     "Tracked aircraft, closest distance, military count and database health."],
+  ["adsb-logbook-card", AdsbLogbookCard, "ADSB Logbook",
+    "What your receiver has seen: unique aircraft today by the hour, most common and newest types, and your records. Needs the logbook turned on."],
 ];
 
 const registerCards = () => {

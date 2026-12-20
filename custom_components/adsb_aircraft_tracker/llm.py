@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import intent
 from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext, Tool
 
+from .const import DOMAIN
 from .intent import (
     INTENT_AIRCRAFT_BY_TYPE,
     INTENT_AIRCRAFT_COUNT,
@@ -28,6 +29,18 @@ from .intent import (
     INTENT_NEAREST_AIRCRAFT,
     INTENT_WHAT_PLANE,
 )
+
+# Home Assistant wants every tool named "<integration domain>__<tool>" (an
+# error from 2027.3) and tagged with the integration that provides it (an
+# error from 2027.10). The intents themselves keep their names, so sentence
+# triggers and automations are not affected.
+TOOL_PREFIX = f"{DOMAIN}__"
+
+
+def tool_name(intent_type: str) -> str:
+    """The name the model sees for an intent's tool."""
+    return f"{TOOL_PREFIX}{intent_type}"
+
 
 # Descriptions the model sees. Written for tool selection, not for humans.
 TOOL_DESCRIPTIONS: dict[str, str] = {
@@ -74,7 +87,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
 
 AIRCRAFT_PROMPT = (
     "For ANY question about planes, aircraft, jets, helicopters, flights, or "
-    "what is flying over, call one of the ADSB tools (ADSBWhatPlane is the "
+    "what is flying over, call one of the ADSB tools, whose names start with "
+    f"{TOOL_PREFIX} ({tool_name(INTENT_WHAT_PLANE)} is the "
     "default for 'what plane is that' or 'nearest plane'). Do not use "
     "GetLiveContext or sensor states for aircraft questions. Each ADSB tool "
     "returns a 'speech' string already written for text to speech: read it "
@@ -95,7 +109,13 @@ def async_get_tools(
     for handler in intent.async_get(hass):
         if handler.intent_type not in TOOL_DESCRIPTIONS:
             continue
-        tool = IntentTool(handler.intent_type, handler)
+        tool = IntentTool(tool_name(handler.intent_type), handler)
+        if getattr(tool, "intent_type", None) != handler.intent_type:
+            # A Home Assistant that still runs the intent named by the tool
+            # (and does not ask for the prefix): keep the plain name
+            tool = IntentTool(handler.intent_type, handler)
+        # Set as an attribute: older releases have no ``integration`` argument
+        tool.integration = DOMAIN
         tool.description = TOOL_DESCRIPTIONS[handler.intent_type]
         tools.append(tool)
 

@@ -16,7 +16,7 @@ from homeassistant.const import UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 from . import notable
 from .aircraft_logbook import Logbook, NewType, position_is_derived
@@ -159,6 +159,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             config.get(CONF_LOGBOOK_RETENTION_DAYS, DEFAULT_LOGBOOK_RETENTION_DAYS)
         )
         self.logbook: Logbook | None = None
+        self._logbook_lock = asyncio.Lock()
         # Types first seen in this poll, for the notification manager's
         # new-type alert (it runs later in the same poll)
         self.new_types: list[NewType] = []
@@ -424,9 +425,15 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def async_flush_logbook(self, *_: Any) -> None:
         """Write what the logbook collected since the last flush."""
-        logbook = self.logbook
-        if logbook is None:
+        if self.logbook is None:
             return
+        # One file operation at a time: a flush that started before a clear
+        # must not write its rows after it
+        async with self._logbook_lock:
+            await self._async_write_logbook()
+
+    async def _async_write_logbook(self) -> None:
+        logbook = self.logbook
         snap = logbook.snapshot()
         try:
             await self.hass.async_add_executor_job(logbook.write, snap)
@@ -439,6 +446,43 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.exception("Could not write the logbook at %s", logbook.path)
             # Keep the changes for the next flush
             logbook.requeue(snap)
+
+    async def async_export_logbook(
+        self, fmt: str, days: int | None
+    ) -> dict[str, Any]:
+        """Write the logbook to CSV or JSON files in the config directory."""
+        logbook = self.logbook
+        now = dt_util.now()
+        since = now.date() - timedelta(days=days - 1) if days else None
+        name = "logbook_{}_{}".format(
+            slugify(self.config_entry.title) or self.config_entry.entry_id,
+            now.strftime("%Y%m%d_%H%M%S"),
+        )
+        async with self._logbook_lock:
+            # The file is a minute behind memory
+            await self._async_write_logbook()
+            return await self.hass.async_add_executor_job(
+                logbook.export,
+                self.hass.config.path(DOMAIN, "exports"),
+                name,
+                fmt,
+                since,
+                now.tzinfo,
+            )
+
+    async def async_clear_logbook(self, everything: bool) -> dict[str, int]:
+        """Empty the per-day history, or the whole logbook."""
+        logbook = self.logbook
+        today = dt_util.now().date()
+        async with self._logbook_lock:
+            # What has not been written yet counts as removed too
+            await self._async_write_logbook()
+            removed = await self.hass.async_add_executor_job(
+                logbook.clear_file, everything, today
+            )
+            logbook.clear_memory(everything, today)
+        self.async_update_listeners()
+        return removed
 
     def _log(self, aircraft_list: list[dict[str, Any]]) -> None:
         """Add this poll to the logbook and announce new types."""

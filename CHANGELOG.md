@@ -11,6 +11,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Logbook card.** A fifth dashboard card, **ADSB Logbook**
+  (`custom:adsb-logbook-card`), in the **Add card** picker: unique aircraft
+  today with a bar per hour, yesterday, the last seven days and your busiest
+  day, the most common types today, the newest types (today's marked
+  **new**) and the two records. Needs the logbook turned on. For it,
+  `sensor.adsb_unique_aircraft_today` has a new `top_types` attribute
+  ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)).
+- **Logbook export and clear.** Two actions for administrators.
+  `adsb_aircraft_tracker.logbook_export` writes the logbook to CSV or JSON
+  files in `adsb_aircraft_tracker/exports/` in your configuration folder.
+  `adsb_aircraft_tracker.logbook_clear` (with `confirm: true`) deletes the
+  aircraft seen and keeps the types and the records; `everything: true`
+  deletes those as well and starts the logbook over
+  ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)).
 - **New type alert.** With the logbook on, tick **Notify me about new
   aircraft types** in **CONFIGURE → Logbook** to get a notification the first
   time your receiver picks up a type. It is an alert kind of its own
@@ -28,6 +42,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   already set by such a position is not removed.
 
 ### Fixed
+- **Voice assistant tools:** Home Assistant 2026.12 no longer warns at every
+  start that the integration "provides the LLM tool ... without an
+  integration" and "LLM tools that are not prefixed". The seven tools an LLM
+  voice assistant sees are now named `adsb_aircraft_tracker__ADSBWhatPlane`
+  and so on, and say which integration they belong to, as Home Assistant
+  2027.3 and 2027.10 will require. The intents keep their names, so
+  sentences and automations are not affected; if your assistant's own prompt
+  names a tool, such as `ADSBWhatPlane`, update it to the new name
+  ([#17](https://github.com/hook-365/adsb-aircraft-tracker/issues/17)).
 - **Logbook:** Home Assistant no longer logs `module ... logbook has no
   attribute 'async_describe_events'` at every start (1.13.0). The
   integration's `logbook.py` was mistaken for a plug-in to Home Assistant's

@@ -21,13 +21,15 @@ async_describe_events() in it.
 """
 from __future__ import annotations
 
+import csv
+import json
 import logging
 import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .geo import distance_and_bearing
@@ -40,6 +42,10 @@ SCHEMA_VERSION = 1
 OVERHEAD_RADIUS_MI = 2.0
 # How many of the latest new types the types-seen sensor lists
 LATEST_TYPES = 10
+# How many of today's most common types the unique-today sensor lists
+TOP_TYPES = 5
+# Units of the stored record values (statute miles and feet)
+RECORD_UNITS = {"furthest": "mi", "lowest_overhead": "ft"}
 # A new "furthest" record must be confirmed: the same aircraft, seen again
 # within this many seconds, a believable distance from where it was. One
 # wrongly decoded position puts an aircraft hundreds of miles away for a
@@ -509,6 +515,151 @@ class Logbook:
                 ],
             )
 
+    # -- export and clear -------------------------------------------------
+    def export(
+        self,
+        directory: str,
+        name: str,
+        fmt: str,
+        since: date | None,
+        tz: tzinfo | None,
+    ) -> dict[str, Any]:
+        """Write the file's contents as CSV or JSON (executor).
+
+        Reads the file, so flush first. `since` limits the per-day rows to
+        that day and later; types and records are always exported whole.
+        Times are ISO timestamps in `tz`; distances are statute miles and
+        altitudes feet, as stored.
+        """
+
+        def when(ts: int | None) -> str | None:
+            return None if ts is None else datetime.fromtimestamp(ts, tz).isoformat()
+
+        with self._db() as db:
+            sightings = [
+                {
+                    "day": row[0],
+                    "hex": row[1],
+                    "first_seen": when(row[2]),
+                    "last_seen": when(row[3]),
+                    "hours": [hour for hour in range(24) if row[4] >> hour & 1],
+                    "callsign": row[5],
+                    "registration": row[6],
+                    "aircraft_type": row[7],
+                    "min_distance_mi": row[8],
+                    "min_altitude_ft": row[9],
+                    "category": row[10],
+                    "derived_position": bool(row[11]),
+                }
+                for row in db.execute(
+                    "SELECT day, hex, first_seen, last_seen, hours, callsign,"
+                    " registration, type_code, min_distance_mi, min_altitude_ft,"
+                    " category, derived_position FROM sightings WHERE day >= ?"
+                    " ORDER BY day, first_seen, hex",
+                    (since.isoformat() if since else "",),
+                )
+            ]
+            types = [
+                {
+                    "aircraft_type": row[0],
+                    "first_seen": when(row[1]),
+                    "hex": row[2],
+                    "registration": row[3],
+                    "callsign": row[4],
+                }
+                for row in db.execute(
+                    "SELECT type_code, first_seen, hex, registration, callsign"
+                    " FROM types ORDER BY first_seen, type_code"
+                )
+            ]
+            records = [
+                {
+                    "record": row[0],
+                    "value": row[1],
+                    "unit": RECORD_UNITS.get(row[0]),
+                    "when": when(row[2]),
+                    "hex": row[3],
+                    "registration": row[4],
+                    "callsign": row[5],
+                    "aircraft_type": row[6],
+                }
+                for row in db.execute(
+                    "SELECT name, value, ts, hex, registration, callsign, type_code"
+                    " FROM records ORDER BY name"
+                )
+            ]
+        tables = {"sightings": sightings, "types": types, "records": records}
+        os.makedirs(directory, exist_ok=True)
+        files: list[str] = []
+        if fmt == "json":
+            path = os.path.join(directory, f"{name}.json")
+            with open(path, "w", encoding="utf-8") as out:
+                json.dump(
+                    {
+                        "logging_since": self.start_day.isoformat()
+                        if self.start_day
+                        else None,
+                        **tables,
+                    },
+                    out,
+                    indent=1,
+                )
+            files.append(path)
+        else:
+            for table, table_rows in tables.items():
+                path = os.path.join(directory, f"{name}_{table}.csv")
+                with open(path, "w", encoding="utf-8", newline="") as out:
+                    if table_rows:
+                        writer = csv.DictWriter(out, fieldnames=list(table_rows[0]))
+                        writer.writeheader()
+                        for row in table_rows:
+                            if "hours" in row:
+                                row = {**row, "hours": " ".join(map(str, row["hours"]))}
+                            writer.writerow(row)
+                files.append(path)
+        return {
+            "files": files,
+            "rows": {table: len(table_rows) for table, table_rows in tables.items()},
+        }
+
+    def clear_file(self, everything: bool, today: date) -> dict[str, int]:
+        """Delete the per-day rows, or everything (executor).
+
+        Returns how many rows went, per table.
+        """
+        removed = {"sightings": 0, "types": 0, "records": 0}
+        with self._db() as db:
+            removed["sightings"] = db.execute("DELETE FROM sightings").rowcount
+            if everything:
+                removed["types"] = db.execute("DELETE FROM types").rowcount
+                removed["records"] = db.execute("DELETE FROM records").rowcount
+                db.execute(
+                    "INSERT OR REPLACE INTO meta VALUES ('start_day', ?)",
+                    (today.isoformat(),),
+                )
+        return removed
+
+    def clear_memory(self, everything: bool, today: date) -> None:
+        """The same in memory, once clear_file() has succeeded (event loop).
+
+        Types and records that still wait for the next flush stay queued
+        unless everything goes.
+        """
+        self.today = {}
+        self.day_counts = {}
+        self._week_hexes = set()
+        self._dirty_hexes = set()
+        self._closed_days = []
+        if everything:
+            self.types = {}
+            self.records = {}
+            self._dirty_types = set()
+            self._dirty_records = set()
+            self._last_position = {}
+            # The baseline days start again: a fresh logbook would announce
+            # every type as new
+            self.start_day = today
+
     # -- summaries (event loop) -------------------------------------------
     @property
     def unique_today(self) -> int:
@@ -523,6 +674,14 @@ class Logbook:
                 if hours >> hour & 1:
                     counts[hour] += 1
         return counts
+
+    def top_types(self, limit: int = TOP_TYPES) -> list[tuple[str, int]]:
+        """Today's most common types: (type code, airframes), most first."""
+        counts: dict[str, int] = {}
+        for sighting in self.today.values():
+            if sighting.type_code:
+                counts[sighting.type_code] = counts.get(sighting.type_code, 0) + 1
+        return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
 
     def unique_on(self, day: date) -> int | None:
         return self.day_counts.get(day.isoformat())

@@ -70,3 +70,67 @@ snooze_alerts:
       default: false
       selector:
         boolean:
+
+logbook_export:
+  name: Export Logbook
+  description: >
+    Write the logbook to files in config/adsb_aircraft_tracker/exports/: the
+    aircraft seen per day, every type seen and the records. Needs the logbook
+    turned on. The response lists the files.
+  fields:
+    format:
+      name: Format
+      description: CSV (three files, for a spreadsheet) or JSON (one file).
+      required: false
+      default: csv
+      selector:
+        select:
+          options:
+            - csv
+            - json
+    days:
+      name: Days
+      description: Only the aircraft of the last so many days, today included. Leave empty for everything that is kept. Types and records are always exported whole.
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 3650
+          mode: box
+          unit_of_measurement: days
+    feeder:
+      name: Feeder
+      description: Only this feeder's logbook. Leave empty for every feeder with a logbook.
+      required: false
+      selector:
+        config_entry:
+          integration: adsb_aircraft_tracker
+
+logbook_clear:
+  name: Clear Logbook
+  description: >
+    Delete the aircraft the logbook has seen (today's count, the hourly and
+    seven-day numbers and the busiest day start over). The types seen and the
+    records are kept, unless you turn on Everything. This cannot be undone;
+    export first if you want a copy.
+  fields:
+    confirm:
+      name: Yes, clear it
+      description: Has to be on, so the logbook is not cleared by accident.
+      required: true
+      selector:
+        boolean:
+    everything:
+      name: Everything
+      description: Also delete the types seen and the records, and start the three days before new types are announced again. For a moved receiver, or a record you don't believe.
+      required: false
+      default: false
+      selector:
+        boolean:
+    feeder:
+      name: Feeder
+      description: Only this feeder's logbook. Leave empty for every feeder with a logbook.
+      required: false
+      selector:
+        config_entry:
+          integration: adsb_aircraft_tracker

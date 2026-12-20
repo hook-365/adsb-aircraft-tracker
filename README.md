@@ -11,11 +11,15 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 ## What's New
 
-**1.14.0 — New type alert.** With the [logbook](#logbook) on, tick **Notify
-me about new aircraft types** in **CONFIGURE → Logbook** and your phone tells
-you the first time your receiver picks up a type, with its own wording, quiet
-hours and snooze. The furthest record now ignores a single wrongly decoded
-position.
+**1.14.0 — Logbook card, new type alert, export and clear.** The
+[logbook](#logbook) gets a dashboard card of its own: unique aircraft today
+by the hour, the most common and the newest types, and your records. Tick
+**Notify me about new aircraft types** in **CONFIGURE → Logbook** and your
+phone tells you the first time your receiver picks up a type, with its own
+wording, quiet hours and snooze. Two new actions export the logbook to CSV
+or JSON and clear it. The furthest record now ignores a single wrongly
+decoded position, and Home Assistant 2026.12 no longer warns about the voice
+assistant tools at every start.
 
 **1.13.0 — Logbook: what your receiver has seen.** Turn on
 **CONFIGURE → Logbook** and the integration keeps a small local history:
@@ -99,7 +103,7 @@ offers you the update, so you can see what changed before you install it.
 ## Features
 
 📊 **Dashboard Cards** (built in, nothing to install)
-- Four ready-made cards in the dashboard **Add card** picker (live preview, one click): nearest aircraft, closest aircraft detail, military alert, receiver stats
+- Five ready-made cards in the dashboard **Add card** picker (live preview, one click): nearest aircraft, closest aircraft detail, military alert, receiver stats, logbook
 - Routes, climb/descent and heading at a glance
 - A photo of the airframe from [planespotters.net](https://www.planespotters.net) on the closest-aircraft card, thumbnails in the list, and the picture in notifications (nearest and military aircraft, cached a day, credited)
 - Find your tracker's entities automatically, with a visual editor, and work with multiple feeders
@@ -226,7 +230,7 @@ After initial setup, click **CONFIGURE** on your integration to access advanced 
 
 ## Dashboard Cards
 
-The integration ships four dashboard cards. There's nothing to install: they load automatically with the integration. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**. The picker previews each card with your live traffic, photos included; pick one and it's done.
+The integration ships five dashboard cards. There's nothing to install: they load automatically with the integration. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**. The picker previews each card with your live traffic, photos included; pick one and it's done.
 
 ![Home Assistant's Add card picker showing the four ADSB cards with live previews and aircraft photos](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/card-picker.png)
 
@@ -236,6 +240,7 @@ The integration ships four dashboard cards. There's nothing to install: they loa
 | **ADSB Closest Aircraft** (`custom:adsb-closest-aircraft-card`) | The closest aircraft in detail: photo, type, operator, route with city names, distance, altitude with climb/descent, speed, heading, emergency squawks, and the aircraft's category when it has one |
 | **ADSB Military Alert** (`custom:adsb-military-card`) | A green "all clear", or a red alert listing each military aircraft detected |
 | **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance, military count and military-database health; notable aircraft count and database when that option is on |
+| **ADSB Logbook** (`custom:adsb-logbook-card`) | With the [logbook](#logbook) on: unique aircraft today with a bar per hour, yesterday, the last seven days and your busiest day, the most common types today, the newest types (today's marked **new**), and the furthest and lowest-overhead records |
 
 Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap any card or row for details.
 
@@ -246,6 +251,18 @@ count: 5          # optional, nearest-aircraft card only (1-5)
 notable_first: true # optional, nearest-aircraft card only; false = strictly nearest first
 photos: thumbnail # optional, see below
 device_id: ...    # optional; the editor fills this in when you pick a tracker
+```
+
+![ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png)
+
+The logbook card has its own options:
+
+```yaml
+type: custom:adsb-logbook-card
+title: Logbook    # optional
+top_types: 5      # optional, most common types today to list (0-5, 0 hides them)
+latest_types: 5   # optional, newest types to list (0-10, 0 hides them)
+records: true     # optional, false hides the records
 ```
 
 ### Photos on the cards
@@ -423,7 +440,7 @@ These five only exist while **Logbook** is turned on in the options; see [Logboo
 
 #### `sensor.adsb_unique_aircraft_today`
 - **Value**: number of different airframes (ICAO hex codes) seen since local midnight
-- **Attributes**: `per_hour` (24 numbers, unique airframes per local hour), `yesterday`, `last_7_days` (unique airframes over the last seven days, today included), `busiest_day` and `busiest_day_count`, `logging_since`
+- **Attributes**: `per_hour` (24 numbers, unique airframes per local hour), `yesterday`, `last_7_days` (unique airframes over the last seven days, today included), `busiest_day` and `busiest_day_count`, `logging_since`, `top_types` (today's five most common types, each with `aircraft_type`, `description` and `count`, the number of airframes)
 
 #### `sensor.adsb_types_seen`
 - **Value**: number of distinct aircraft types (ICAO type codes) ever seen
@@ -478,6 +495,18 @@ data:
 
 # Update the aircraft types database from tar1090-db
 service: adsb_aircraft_tracker.update_aircraft_types_database
+
+# Export the logbook to config/adsb_aircraft_tracker/exports/ (see "Logbook")
+service: adsb_aircraft_tracker.logbook_export
+data:
+  format: csv            # or json
+  days: 30               # leave out for everything that is kept
+
+# Clear the aircraft the logbook has seen; types and records are kept
+service: adsb_aircraft_tracker.logbook_clear
+data:
+  confirm: true
+  everything: false      # true also deletes the types and the records
 ```
 
 ## Notifications
@@ -613,6 +642,14 @@ Turn on **CONFIGURE → Logbook** to keep a small local history of the aircraft 
 - Per airframe per local day it keeps first and last seen, callsign, registration, type, closest distance, lowest altitude, military/notable category, and whether the position came from MLAT or TIS-B. Per type it keeps when and by which airframe it was first seen. Positions and tracks are not stored, only distances, and the receiver location is never stored.
 - The data lives in a SQLite file per feeder, `adsb_aircraft_tracker/logbook_<entry id>.db` in your configuration folder, written once a minute and when the integration unloads. Per-day rows older than **Keep per-day details for** (default 90 days) are deleted; the types and records are kept. A busy receiver logs about 2,000 airframes a day.
 - Turning the option off removes the [logbook sensors](#logbook-sensors) but keeps the file. Removing the integration deletes it.
+- The **ADSB Logbook** [dashboard card](#dashboard-cards) shows it all in one place.
+
+**Export and clear.** Two actions (**Developer tools → Actions**, administrators only) work on the logbook:
+
+- `adsb_aircraft_tracker.logbook_export` writes it to `adsb_aircraft_tracker/exports/` in your configuration folder: with `format: csv` (the default) three files, for the aircraft per day, the types and the records; with `format: json` one file. `days` limits the aircraft to the last so many days; the types and records are always whole. Times are in Home Assistant's time zone, distances in miles and altitudes in feet, whatever units you display. The response lists the files. The files stay until you delete them.
+- `adsb_aircraft_tracker.logbook_clear` with `confirm: true` deletes the aircraft seen, so today's count, the hourly and seven-day numbers and the busiest day start over. The types seen and the records are kept. Add `everything: true` to delete those too, for a moved receiver or a record you don't believe; the three days before new types are announced then start again. It cannot be undone, so export first if you want a copy.
+
+With more than one feeder, both work on every feeder that has a logbook, unless you pick one with `feeder`.
 
 **New type alert.** Tick **Notify me about new aircraft types** in **CONFIGURE → Logbook** to get a notification the first time your receiver picks up a type, on the devices you chose for the other alerts. It is an alert like the rest: its own title and message (in the same dialog; the [placeholders](#your-own-wording) work, plus `{type_code}` and `{types_seen}`), its own tick under [quiet hours](#quiet-hours-and-snooze) (quiet at night by default), its own Snooze button, and an `adsb_aircraft_tracker_alert` event with `kind: new_type`. Off by default, and like the event below it waits for the first three days of logging.
 

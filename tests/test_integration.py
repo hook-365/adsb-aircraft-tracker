@@ -5,15 +5,19 @@ the integration up the way a user would and look at what comes out.
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Context
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
@@ -585,6 +589,172 @@ async def test_options_logbook_step_new_type_alert(hass, feeder):
     assert entry.options["new_type_title"] == "My title"
     # Left as pre-filled: stored as "built-in"
     assert entry.options["new_type_message"] == ""
+
+
+# -- logbook services -------------------------------------------------------
+async def test_logbook_top_types_attribute(hass, feeder):
+    entry = await setup_logbook(hass, feeder)
+
+    unique = hass.states.get(entity_id(hass, entry, "logbook_unique_today"))
+    top = unique.attributes["top_types"]
+    assert (top[0]["aircraft_type"], top[0]["count"]) == ("B738", 2)
+    assert {t["aircraft_type"] for t in top[1:]} == {"A320", "C17", "C172"}
+    assert all("description" in t for t in top)
+
+
+async def test_logbook_export_service(hass, feeder, config_dir):
+    await setup_logbook(hass, feeder)
+
+    # Not flushed yet: the export writes what is in memory first
+    result = await hass.services.async_call(
+        DOMAIN, "logbook_export", {"format": "json"},
+        blocking=True, return_response=True,
+    )
+
+    assert result["rows"] == {"sightings": len(AIRCRAFT), "types": 4, "records": 2}
+    (exported,) = result["files"]
+    assert os.path.dirname(exported) == str(config_dir / DOMAIN / "exports")
+    assert os.path.basename(exported).startswith("logbook_test_feeder_")
+    with open(exported, encoding="utf-8") as out:
+        assert len(json.load(out)["sightings"]) == len(AIRCRAFT)
+
+    result = await hass.services.async_call(
+        DOMAIN, "logbook_export", {"days": 1},
+        blocking=True, return_response=True,
+    )
+    assert len(result["files"]) == 3  # CSV by default, a file per table
+
+
+async def test_logbook_clear_service(hass, feeder):
+    entry = await setup_logbook(hass, feeder)
+    path = logbook_path(hass, entry)
+
+    result = await hass.services.async_call(
+        DOMAIN, "logbook_clear", {"confirm": True},
+        blocking=True, return_response=True,
+    )
+    await hass.async_block_till_done()
+
+    # The aircraft go; the types and the records stay
+    assert result["removed"] == {"sightings": len(AIRCRAFT), "types": 0, "records": 0}
+    assert count(path, "sightings") == 0
+    assert count(path, "types") == 4
+    assert count(path, "records") == 2
+    assert hass.states.get(entity_id(hass, entry, "logbook_unique_today")).state == "0"
+    assert hass.states.get(entity_id(hass, entry, "logbook_types_seen")).state == "4"
+    assert (
+        hass.states.get(entity_id(hass, entry, "logbook_record_lowest_overhead")).state
+        == "3000"
+    )
+
+
+async def test_logbook_clear_service_everything(hass, feeder):
+    entry = await setup_logbook(hass, feeder)
+    path = logbook_path(hass, entry)
+
+    result = await hass.services.async_call(
+        DOMAIN, "logbook_clear", {"confirm": True, "everything": True},
+        blocking=True, return_response=True,
+    )
+    await hass.async_block_till_done()
+
+    assert result["removed"] == {"sightings": len(AIRCRAFT), "types": 4, "records": 2}
+    for table in ("sightings", "types", "records"):
+        assert count(path, table) == 0
+    assert hass.states.get(entity_id(hass, entry, "logbook_types_seen")).state == "0"
+    assert (
+        hass.states.get(entity_id(hass, entry, "logbook_record_furthest")).state
+        == "unknown"
+    )
+
+
+async def test_logbook_clear_needs_confirm(hass, feeder):
+    entry = await setup_logbook(hass, feeder)
+    await coordinator_of(hass, entry).async_flush_logbook()
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "logbook_clear", {"confirm": False}, blocking=True
+        )
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(DOMAIN, "logbook_clear", {}, blocking=True)
+
+    assert count(logbook_path(hass, entry), "sightings") == len(AIRCRAFT)
+
+
+async def test_logbook_services_need_the_logbook(hass, feeder):
+    await setup_entry(hass)
+
+    with pytest.raises(ServiceValidationError, match="not turned on"):
+        await hass.services.async_call(
+            DOMAIN, "logbook_export", {}, blocking=True, return_response=True
+        )
+    with pytest.raises(ServiceValidationError, match="not turned on"):
+        await hass.services.async_call(
+            DOMAIN, "logbook_clear", {"confirm": True}, blocking=True
+        )
+
+
+async def test_logbook_services_only_the_named_feeder(hass, feeder):
+    entry = await setup_logbook(hass, feeder)
+
+    with pytest.raises(ServiceValidationError, match="No ADSB Aircraft Tracker feeder"):
+        await hass.services.async_call(
+            DOMAIN, "logbook_clear", {"confirm": True, "feeder": "nope"}, blocking=True
+        )
+    result = await hass.services.async_call(
+        DOMAIN, "logbook_clear", {"confirm": True, "feeder": entry.entry_id},
+        blocking=True, return_response=True,
+    )
+    assert result["removed"]["sightings"] == len(AIRCRAFT)
+
+
+async def test_logbook_services_are_for_admins(hass, feeder, hass_read_only_user):
+    await setup_logbook(hass, feeder)
+
+    for service, data in (
+        ("logbook_export", {}),
+        ("logbook_clear", {"confirm": True}),
+    ):
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN, service, data, blocking=True,
+                context=Context(user_id=hass_read_only_user.id),
+            )
+
+
+async def test_llm_tools_are_prefixed_and_tagged(hass, feeder, caplog):
+    """Home Assistant 2027.3 refuses LLM tools without the integration's
+    prefix, 2027.10 those without an integration (#17)."""
+    from homeassistant.components import llm as llm_component
+    from homeassistant.helpers import llm as llm_helper
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.adsb_aircraft_tracker.llm import TOOL_DESCRIPTIONS
+
+    assert await async_setup_component(hass, "llm", {})
+    await setup_entry(hass)
+    context = llm_helper.LLMContext(
+        platform="test",
+        context=None,
+        language="en",
+        assistant="conversation",
+        device_id=None,
+    )
+    result = await llm_component.async_get_tools(
+        hass, context, llm_helper.LLM_API_ASSIST
+    )
+
+    ours = [t for t in result.tools if "ADSB" in t.name]
+    assert sorted(t.name for t in ours) == sorted(
+        f"{DOMAIN}__{intent_type}" for intent_type in TOOL_DESCRIPTIONS
+    )
+    assert all(t.integration == DOMAIN for t in ours)
+    # The tool still runs the intent under its own, unprefixed name
+    assert {t.intent_type for t in ours} == set(TOOL_DESCRIPTIONS)
+    assert f"{DOMAIN}__ADSBWhatPlane" in result.prompt
+    assert "without an integration" not in caplog.text
+    assert "not prefixed" not in caplog.text
 
 
 def test_no_module_named_after_a_home_assistant_platform():

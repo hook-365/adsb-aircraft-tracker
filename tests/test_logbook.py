@@ -5,6 +5,9 @@ temporary directory and no Home Assistant.
 """
 from __future__ import annotations
 
+import csv
+import json
+import os
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -367,6 +370,145 @@ def test_failed_write_across_midnight_keeps_the_old_day(logbook, path):
         ("2026-06-01", "a00001"),
         ("2026-06-02", "a00002"),
     ]
+
+
+# -- most common types ------------------------------------------------------
+def test_top_types_most_common_first(logbook):
+    logbook.observe(
+        [
+            plane("a1", aircraft_type="A320"),
+            plane("a2", aircraft_type="B738"),
+            plane("a3", aircraft_type="B738"),
+            plane("a4", aircraft_type=None),
+            plane("a5", aircraft_type="C172"),
+        ],
+        DAY1,
+    )
+
+    # Ties in alphabetical order; aircraft without a type are left out
+    assert logbook.top_types() == [("B738", 2), ("A320", 1), ("C172", 1)]
+    assert logbook.top_types(limit=1) == [("B738", 2)]
+
+
+# -- export -----------------------------------------------------------------
+def two_days(book: Logbook) -> None:
+    """One aircraft on day one, another on day two, flushed."""
+    track(book, DAY1, "a00001", distance_mi=50.0)
+    track(book, DAY1 + timedelta(days=1), "a00002", aircraft_type="A320", tail="N2")
+    flush(book)
+
+
+def test_export_json(logbook, tmp_path):
+    two_days(logbook)
+
+    result = logbook.export(str(tmp_path / "out"), "book", "json", None, None)
+
+    assert result["rows"] == {"sightings": 2, "types": 2, "records": 1}
+    assert result["files"] == [str(tmp_path / "out" / "book.json")]
+    with open(result["files"][0], encoding="utf-8") as exported:
+        data = json.load(exported)
+    assert data["logging_since"] == "2026-06-01"
+    first = data["sightings"][0]
+    assert (first["day"], first["hex"], first["aircraft_type"]) == (
+        "2026-06-01", "a00001", "B738",
+    )
+    assert first["hours"] == [10]
+    assert first["first_seen"] == DAY1.isoformat()
+    assert first["min_distance_mi"] == 50.0
+    assert [t["aircraft_type"] for t in data["types"]] == ["B738", "A320"]
+    assert data["records"][0]["record"] == "furthest"
+    assert data["records"][0]["unit"] == "mi"
+
+
+def test_export_csv(logbook, tmp_path):
+    two_days(logbook)
+
+    result = logbook.export(str(tmp_path), "book", "csv", None, None)
+
+    assert [os.path.basename(f) for f in result["files"]] == [
+        "book_sightings.csv", "book_types.csv", "book_records.csv",
+    ]
+    with open(result["files"][0], encoding="utf-8", newline="") as exported:
+        sightings = list(csv.DictReader(exported))
+    assert [row["hex"] for row in sightings] == ["a00001", "a00002"]
+    assert sightings[0]["hours"] == "10"
+    assert sightings[1]["registration"] == "N2"
+
+
+def test_export_only_the_last_days(logbook, tmp_path):
+    two_days(logbook)
+
+    result = logbook.export(
+        str(tmp_path), "book", "json", (DAY1 + timedelta(days=1)).date(), None
+    )
+
+    # The per-day rows are limited; types and records are whole
+    assert result["rows"] == {"sightings": 1, "types": 2, "records": 1}
+
+
+def test_export_of_an_empty_logbook(logbook, tmp_path):
+    result = logbook.export(str(tmp_path), "book", "csv", None, None)
+
+    assert result["rows"] == {"sightings": 0, "types": 0, "records": 0}
+    assert all(os.path.getsize(f) == 0 for f in result["files"])
+
+
+# -- clear ------------------------------------------------------------------
+def clear(book: Logbook, everything: bool, today) -> dict:
+    removed = book.clear_file(everything, today)
+    book.clear_memory(everything, today)
+    return removed
+
+
+def test_clear_keeps_types_and_records(logbook, path):
+    two_days(logbook)
+    today = (DAY1 + timedelta(days=1)).date()
+
+    removed = clear(logbook, False, today)
+
+    assert removed == {"sightings": 2, "types": 0, "records": 0}
+    assert rows(path, "SELECT COUNT(*) FROM sightings") == [(0,)]
+    assert logbook.unique_today == 0
+    assert logbook.unique_last_7_days() == 0
+    assert logbook.busiest_day() is None
+    assert sorted(logbook.types) == ["A320", "B738"]
+    assert "furthest" in logbook.records
+    assert rows(path, "SELECT COUNT(*) FROM types") == [(2,)]
+    assert rows(path, "SELECT COUNT(*) FROM records") == [(1,)]
+    assert logbook.start_day == DAY1.date()
+
+    # A type that is already known is not announced again
+    assert logbook.observe([plane("a00009")], DAY1 + timedelta(days=5)) == []
+
+
+def test_clear_keeps_a_type_that_was_not_written_yet(logbook, path):
+    logbook.observe([plane()], DAY1)
+
+    clear(logbook, False, DAY1.date())
+    flush(logbook)
+
+    assert rows(path, "SELECT type_code FROM types") == [("B738",)]
+    assert rows(path, "SELECT COUNT(*) FROM sightings") == [(0,)]
+
+
+def test_clear_everything_starts_over(logbook, path):
+    two_days(logbook)
+    today = (DAY1 + timedelta(days=5)).date()
+
+    removed = clear(logbook, True, today)
+
+    assert removed == {"sightings": 2, "types": 2, "records": 1}
+    assert logbook.types == {}
+    assert logbook.records == {}
+    for table in ("sightings", "types", "records"):
+        assert rows(path, f"SELECT COUNT(*) FROM {table}") == [(0,)]
+    # The baseline days start again, also after a restart
+    assert logbook.start_day == today
+    assert not logbook.baseline_over
+    assert rows(path, "SELECT value FROM meta WHERE key = 'start_day'") == [
+        (today.isoformat(),)
+    ]
+    assert logbook.observe([plane()], DAY1 + timedelta(days=5)) == []
 
 
 # -- position source --------------------------------------------------------

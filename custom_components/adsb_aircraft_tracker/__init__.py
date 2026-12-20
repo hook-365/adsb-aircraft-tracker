@@ -10,6 +10,7 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.helpers.service import (
@@ -140,6 +141,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     
     # Set up database update services
     await async_setup_database_services(hass)
+
+    _async_setup_logbook_services(hass)
 
     # Set up voice/Assist intent handlers and services
     await async_setup_intents(hass)
@@ -328,6 +331,92 @@ async def _async_setup_services(hass: HomeAssistant, entry: ConfigEntry, coordin
                 ),
                 vol.Optional("alerts"): vol.All(cv.ensure_list, [vol.In(ALERT_KINDS)]),
                 vol.Optional("confirm", default=False): cv.boolean,
+            }),
+            supports_response=SupportsResponse.OPTIONAL,
+        )
+
+
+def _async_setup_logbook_services(hass: HomeAssistant) -> None:
+    """Register logbook_export and logbook_clear, once for every entry."""
+
+    def logbook_coordinators(call: ServiceCall) -> list[ADSBDataUpdateCoordinator]:
+        """The feeders a call is about: the one named, or all with a logbook."""
+        entries = hass.data.get(DOMAIN, {})
+        wanted = call.data.get("feeder")
+        if wanted is not None and wanted not in entries:
+            raise ServiceValidationError(
+                f"No ADSB Aircraft Tracker feeder with the id {wanted}"
+            )
+        found = [
+            data["coordinator"]
+            for entry_id, data in entries.items()
+            if wanted in (None, entry_id)
+            and data["coordinator"].logbook is not None
+        ]
+        if not found:
+            raise ServiceValidationError(
+                "The logbook is not turned on. Turn it on in the integration's"
+                " CONFIGURE → Logbook"
+            )
+        return found
+
+    async def logbook_export_service(call: ServiceCall) -> dict:
+        """Write the logbook to CSV or JSON files in the config directory."""
+        files: list[str] = []
+        rows = {"sightings": 0, "types": 0, "records": 0}
+        for coordinator in logbook_coordinators(call):
+            result = await coordinator.async_export_logbook(
+                call.data["format"], call.data.get("days")
+            )
+            files.extend(result["files"])
+            for table, count in result["rows"].items():
+                rows[table] += count
+        _LOGGER.info("Logbook exported to %s", ", ".join(files))
+        return {"files": files, "rows": rows}
+
+    async def logbook_clear_service(call: ServiceCall) -> dict:
+        """Empty the per-day history; with everything, types and records too."""
+        if not call.data["confirm"]:
+            raise ServiceValidationError(
+                "Nothing was cleared: set confirm to true to clear the logbook"
+            )
+        everything = call.data["everything"]
+        removed = {"sightings": 0, "types": 0, "records": 0}
+        for coordinator in logbook_coordinators(call):
+            result = await coordinator.async_clear_logbook(everything)
+            for table, count in result.items():
+                removed[table] += count
+        _LOGGER.info(
+            "Logbook cleared (%s): %s",
+            "everything" if everything else "aircraft only",
+            removed,
+        )
+        return {"removed": removed}
+
+    # They write to and delete from the config directory, so admins only
+    if not hass.services.has_service(DOMAIN, "logbook_export"):
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            "logbook_export",
+            logbook_export_service,
+            schema=vol.Schema({
+                vol.Optional("format", default="csv"): vol.In(("csv", "json")),
+                vol.Optional("days"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+                vol.Optional("feeder"): cv.string,
+            }),
+            supports_response=SupportsResponse.OPTIONAL,
+        )
+    if not hass.services.has_service(DOMAIN, "logbook_clear"):
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            "logbook_clear",
+            logbook_clear_service,
+            schema=vol.Schema({
+                vol.Required("confirm"): cv.boolean,
+                vol.Optional("everything", default=False): cv.boolean,
+                vol.Optional("feeder"): cv.string,
             }),
             supports_response=SupportsResponse.OPTIONAL,
         )
