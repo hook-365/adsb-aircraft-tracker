@@ -35,6 +35,8 @@ from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 # three" of collection per request (hook-365/adsb-aircraft-tracker#7).
 ROUTE_LOOKUP_BATCH_WINDOW = timedelta(minutes=2)
 from .const import (
+    CONF_UAT_PATH,
+    UAT_MAX_AGE,
     DOMAIN,
     ADSBFI_ATTRIBUTION,
     ADSBFI_GLOBE_URL,
@@ -129,6 +131,43 @@ AIRCRAFT_SOURCE_BOTH = f"{SOURCE_LOCAL}+{SOURCE_ADSBFI}"
 # Where a raw aircraft and its position came from, set by merge_aircraft()
 _RAW_SOURCE = "_source"
 _RAW_POSITION_SOURCE = "_position_source"
+_RAW_UAT = "_uat"
+
+
+def add_uat_aircraft(
+    data: dict[str, Any], uat: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The feeder's aircraft plus the ones only its 978 MHz receiver hears.
+
+    `uat` is a 978.json as tar1090 keeps it: dump978's aircraft.json with a
+    "uat_978" key added. An aircraft in both lists keeps its 1090 MHz record.
+    A 978 list whose clock is far from the feeder's has stopped updating and
+    adds nothing.
+    """
+    aircraft = data["aircraft"]
+    extra = uat.get("aircraft")
+    if not isinstance(extra, list):
+        return aircraft
+    now, uat_now = data.get("now"), uat.get("now")
+    if (
+        isinstance(now, (int, float)) and isinstance(uat_now, (int, float))
+        and abs(now - uat_now) > UAT_MAX_AGE
+    ):
+        return aircraft
+    seen = {
+        str(plane.get("hex", "")).lower()
+        for plane in aircraft if isinstance(plane, dict)
+    }
+    merged = list(aircraft)
+    for plane in extra:
+        if not isinstance(plane, dict) or not plane.get("hex"):
+            continue
+        key = str(plane["hex"]).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append({**plane, _RAW_UAT: True})
+    return merged
 # With a position taken from adsb.fi come the fields that describe it
 _POSITION_FIELDS = ("lat", "lon", "seen_pos", "type", "mlat", "tisb", "nic", "rc")
 # Never copied into a local record: they describe one receiver's reception,
@@ -360,6 +399,14 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             f"http://{self.adsb_host}:{self.adsb_port}{adsb_path}"
             if self.adsb_host else None
         )
+
+        # tar1090's 978 MHz (UAT) list on the same feeder, when one is set
+        uat_path = (config.get(CONF_UAT_PATH) or "").strip()
+        self.uat_url: str | None = (
+            f"http://{self.adsb_host}:{self.adsb_port}/{uat_path.lstrip('/')}"
+            if self.adsb_host and uat_path else None
+        )
+        self._uat_failed = False
 
         # What the last successful poll used: SOURCE_LOCAL, SOURCE_ADSBFI, or
         # ACTIVE_MERGED (merged mode, with adsb.fi data in the list)
@@ -719,6 +766,30 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             fetched if isinstance(fetched, (int, float)) else self._monotonic()
         )
 
+    async def _async_add_uat(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Add the 978 MHz list to a local poll. A failure only costs UAT."""
+        try:
+            session = async_get_clientsession(self.hass)
+            async with asyncio.timeout(5):
+                async with session.get(self.uat_url) as response:
+                    if response.status != 200:
+                        raise ValueError(f"HTTP {response.status}")
+                    uat = await response.json(content_type=None)
+            if not isinstance(uat, dict):
+                raise ValueError("not a JSON object")
+        except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as err:
+            if not self._uat_failed:
+                self._uat_failed = True
+                _LOGGER.warning(
+                    "Could not read the UAT (978 MHz) list at %s: %s. "
+                    "Carrying on without it", self.uat_url, err or type(err).__name__,
+                )
+            return data
+        if self._uat_failed:
+            self._uat_failed = False
+            _LOGGER.info("The UAT (978 MHz) list at %s is back", self.uat_url)
+        return {**data, "aircraft": add_uat_aircraft(data, uat)}
+
     async def _async_fetch(self) -> tuple[dict[str, Any], str]:
         """Fetch from the source in use. Returns (raw data, source used)."""
         if self.data_source == SOURCE_ADSBFI:
@@ -848,6 +919,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch aircraft data from the ADSB source and process it."""
         data, source = await self._async_fetch()
+        if self.uat_url and source == SOURCE_LOCAL:
+            data = await self._async_add_uat(data)
         if self.data_source == SOURCE_MERGED and source == SOURCE_LOCAL:
             data, source = self._merge_online(data)
         self.active_source = source
@@ -860,6 +933,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         for plane in data["aircraft"]:
             processed = self._process_aircraft(plane)
             processed["source"] = plane.get(_RAW_SOURCE, default)
+            processed["uat"] = bool(plane.get(_RAW_UAT))
             processed["position_source"] = (
                 plane.get(_RAW_POSITION_SOURCE, default)
                 if processed["latitude"] is not None else None
@@ -888,6 +962,11 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             "last_update": data.get("now"),
             "total_messages": data.get("messages", 0),
             "source": source,
+            # Aircraft heard on 978 MHz only; None when no UAT list is read
+            "uat_count": (
+                sum(1 for plane in processed_aircraft if plane["uat"])
+                if self.uat_url else None
+            ),
         }
 
         # Check for notifications against the fresh data

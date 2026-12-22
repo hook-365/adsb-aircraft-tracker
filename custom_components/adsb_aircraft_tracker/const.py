@@ -84,6 +84,12 @@ ONLINE_MAX_RADIUS_NM = 250
 # ONLINE_MIN_INTERVAL), and how old an adsb.fi-only position may be before
 # the aircraft is left out of the merged list
 CONF_ONLINE_INTERVAL = "online_interval"
+# Optional second local list: tar1090's copy of a 978 MHz (UAT) receiver's
+# aircraft.json. Blank = not read.
+CONF_UAT_PATH = "uat_path"
+UAT_SUGGESTED_PATH = "/tar1090/chunks/978.json"
+# A 978 list this much older or newer than the feeder's own is left out
+UAT_MAX_AGE = 60
 DEFAULT_ONLINE_INTERVAL = 30
 MAX_ONLINE_INTERVAL = 60
 MERGED_MAX_POSITION_AGE = 60

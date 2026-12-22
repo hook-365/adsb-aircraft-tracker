@@ -124,6 +124,7 @@ class ADSBMilitaryAircraftSensor(ADSBBinarySensorBase):
             aircraft_info = {
                 "hex": aircraft.get("hex"),
                 "source": aircraft.get("source"),
+                "uat": aircraft.get("uat", False),
                 "tail": aircraft.get("tail"),
                 "flight": aircraft.get("flight"),
                 "distance_mi": aircraft.get("distance_mi"),

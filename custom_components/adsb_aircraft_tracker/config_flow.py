@@ -35,6 +35,8 @@ from .const import (
     SOURCE_LOCAL_FALLBACK,
     SOURCE_MERGED,
     CONF_ONLINE_INTERVAL,
+    CONF_UAT_PATH,
+    UAT_SUGGESTED_PATH,
     DEFAULT_ONLINE_INTERVAL,
     MAX_ONLINE_INTERVAL,
     DATA_SOURCES,
@@ -771,7 +773,15 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             CONF_ONLINE_INTERVAL, current_data.get(CONF_ONLINE_INTERVAL, DEFAULT_ONLINE_INTERVAL)
         )
 
+        current_uat = current_options.get(CONF_UAT_PATH, "")
+
         if user_input is not None:
+            if has_host:
+                # A cleared text field is left out of what the form sends;
+                # store it as blank so clearing turns the UAT list off
+                user_input[CONF_UAT_PATH] = _normalize_path(
+                    user_input.get(CONF_UAT_PATH, "")
+                )
             source = user_input.get(CONF_DATA_SOURCE, current_source)
             interval = user_input.get(CONF_UPDATE_INTERVAL, current_update)
             if _interval_too_fast(source, interval):
@@ -780,6 +790,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 current_source = source
                 current_update = interval
                 current_online = user_input.get(CONF_ONLINE_INTERVAL, current_online)
+                current_uat = user_input.get(CONF_UAT_PATH, current_uat)
                 shown_distance = user_input.get(CONF_DISTANCE_LIMIT, shown_distance)
                 current_contact = user_input.get(CONF_ROUTE_API_CONTACT, "")
                 current_photos = user_input.get(CONF_AIRCRAFT_PHOTOS, current_photos)
@@ -804,6 +815,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 # Only the merged mode uses it, but the mode is chosen on
                 # this same form, so it is there for every entry that could
                 **(_online_interval_field(current_online) if has_host else {}),
+                **(
+                    {vol.Optional(CONF_UAT_PATH, description={"suggested_value": current_uat}): str}
+                    if has_host else {}
+                ),
                 vol.Optional(CONF_DISTANCE_LIMIT, default=shown_distance): vol.All(vol.Coerce(int), vol.Range(min=0, max=max_distance)),
                 vol.Optional(CONF_ROUTE_API_CONTACT, description={"suggested_value": current_contact}): str,
                 vol.Optional(CONF_AIRCRAFT_PHOTOS, default=current_photos): bool,
@@ -817,6 +832,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             description_placeholders={
                 **ADSBFI_PLACEHOLDERS,
                 "distance_unit": units.distance_name,
+                "uat_path": UAT_SUGGESTED_PATH,
                 **INTERVAL_PLACEHOLDERS,
             },
         )

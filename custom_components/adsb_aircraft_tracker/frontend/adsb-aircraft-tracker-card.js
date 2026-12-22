@@ -166,9 +166,9 @@ const sourceCredit = (...states) => states.some((st) =>
 // a list that is all local or all adsb.fi looks as it always did.
 const isMixed = (aircraft) => aircraft.some((a) => a?.source === "adsbfi")
   && aircraft.some((a) => a?.source && a.source !== "adsbfi");
-const sourceTag = (a, mixed) => mixed && a.source === "adsbfi"
+const sourceTag = (a, mixed) => (mixed && a.source === "adsbfi"
   ? `<span class="sub" title="From adsb.fi; not heard by your receiver">adsb.fi</span>`
-  : "";
+  : "") + (a.uat ? `<span class="sub" title="Heard on 978 MHz (UAT)">UAT</span>` : "");
 
 /** Shared plumbing: config, entity discovery, change detection, more-info. */
 class AdsbBaseCard extends HTMLElement {
@@ -420,7 +420,9 @@ class AdsbClosestAircraftCard extends AdsbBaseCard {
     const ident = identOf(a);
     const subParts = [a.tail && a.tail !== "Unknown" && a.tail !== ident ? a.tail : null,
       a.description && a.description !== "Unknown aircraft" ? a.description : null];
-    const operator = a.operator ? `<div class="sub">${esc(a.operator)}</div>` : "";
+    const year = /^(19|20)\d\d$/.test(String(a.year ?? "")) ? `built ${a.year}` : "";
+    const operator = a.operator || year
+      ? `<div class="sub">${esc([a.operator, year].filter(Boolean).join(" · "))}</div>` : "";
     const alt = Number(a.altitude_ft) || 0;
     const vr = Number(a.vertical_rate_fpm) || 0;
     const trend = vr > 300 ? "mdi:arrow-top-right" : vr < -300 ? "mdi:arrow-bottom-right" : null;
@@ -577,6 +579,7 @@ class AdsbStatsCard extends AdsbBaseCard {
           ${tile(this._ids.all_aircraft, esc(all.total_aircraft ?? "?"), "Tracked")}
           ${tile(this._ids.closest_aircraft, esc(closest.distance_display || "—"), "Closest")}
           ${tile(this._ids.military_details, esc(milCount), "Military", milCount ? "warn" : "")}
+          ${all.uat_count != null ? tile(this._ids.all_aircraft, esc(all.uat_count), "UAT") : ""}
           ${dbLoaded(db) ? "" : tile(this._ids.military_database_status, `<span class="warn">✗</span>`, "Military DB")}
           ${notable ? tile(this._ids.notable_aircraft, esc(notableCount), "Notable", notableCount ? "warn" : "") : ""}
           ${notable && !dbLoaded(notableDb) ? tile(this._ids.notable_aircraft, `<span class="warn">✗</span>`, "Notable DB") : ""}

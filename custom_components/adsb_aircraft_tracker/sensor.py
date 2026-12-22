@@ -152,6 +152,7 @@ class ADSBClosestAircraftSensor(ADSBSensorBase):
         return {
             "hex": aircraft.get("hex"),
             "source": aircraft.get("source"),
+            "uat": aircraft.get("uat", False),
             "tail": aircraft.get("tail"),
             "flight": aircraft.get("flight"),
             "distance_mi": aircraft.get("distance_mi"),
@@ -232,6 +233,7 @@ class ADSBTopAircraftSensor(ADSBSensorBase):
             attributes[f"aircraft_{i}"] = {
                 "hex": aircraft.get("hex"),
                 "source": aircraft.get("source"),
+                "uat": aircraft.get("uat", False),
                 "tail": aircraft.get("tail"),
                 "flight": aircraft.get("flight"),
                 "distance_mi": aircraft.get("distance_mi"),
@@ -319,6 +321,7 @@ class ADSBMilitaryDetailsSensor(ADSBSensorBase):
                 aircraft_info = {
                     "hex": aircraft.get("hex"),
                     "source": aircraft.get("source"),
+                    "uat": aircraft.get("uat", False),
                     "tail": aircraft.get("tail", "Unknown"),
                     "flight": aircraft.get("flight") or "",
                     "distance_mi": aircraft.get("distance_mi", 0),
@@ -387,6 +390,7 @@ class ADSBNotableAircraftSensor(ADSBSensorBase):
                 {
                     "hex": aircraft.get("hex"),
                     "source": aircraft.get("source"),
+                    "uat": aircraft.get("uat", False),
                     "tail": aircraft.get("tail", "Unknown"),
                     "flight": aircraft.get("flight") or "",
                     "alert_category": aircraft.get("alert_category"),
@@ -483,6 +487,8 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
             # "merged" (the feeder's list with adsb.fi's merged in)
             "data_source": self.coordinator.active_source,
             "last_update": self.coordinator.data.get("last_update"),
+            # Aircraft heard only on 978 MHz (UAT); None when that list isn't read
+            "uat_count": self.coordinator.data.get("uat_count"),
             "total_messages": self.coordinator.data.get("total_messages"),
             "source_url": (
                 # The feeder's, also for a merged list; adsb.fi when the
@@ -498,6 +504,7 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
             aircraft_info = {
                 "hex": aircraft.get("hex"),
                 "source": aircraft.get("source"),
+                "uat": aircraft.get("uat", False),
                 "tail": aircraft.get("tail"),
                 "flight": aircraft.get("flight") or "",
                 "distance_mi": aircraft.get("distance_mi"),

@@ -10,6 +10,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **UAT (978 MHz) aircraft.** If your feeder also has a 978 MHz receiver that
+  tar1090 shows (`ENABLE_978`), a new **UAT (978 MHz) Data Path** setting in
+  **CONFIGURE → Basic Connection & Data Settings** reads tar1090's copy of
+  that list, usually `/tar1090/chunks/978.json`, and adds those aircraft to
+  yours. They get registration, type and operator from the aircraft database
+  like any other, are marked **UAT** in the nearest-aircraft list and
+  `uat: true` in the sensors' attributes, and the stats card counts them.
+  Off unless you fill the path in
+  ([#18](https://github.com/hook-365/adsb-aircraft-tracker/issues/18)).
+- **Year built on the closest-aircraft card**, next to the operator, when the
+  database has it.
+
 ## [1.16.0] - 2026-12-22
 
 ### Added
