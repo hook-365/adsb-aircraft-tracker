@@ -6,6 +6,7 @@ request fails the lookup that made it.
 """
 from __future__ import annotations
 
+import gzip
 import json
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ from custom_components.adsb_aircraft_tracker.const import (
     CONF_ADSB_PORT,
     CONF_AIRCRAFT_PHOTOS,
     DOMAIN,
-    MILITARY_DB_URL,
+    AIRCRAFT_DB_URL,
 )
 
 FEEDER_URL = "http://feeder.test:8080/data/aircraft.json"
@@ -35,18 +36,21 @@ AIRCRAFT = [
     # Further still, but the position is MLAT: must not set the record
     {"hex": "a00003", "r": "N172SP", "t": "C172", "type": "mlat",
      "mlat": ["lat", "lon"], "lat": 35.0, "lon": -117.22743, "alt_baro": 1000},
-    # Military (see MILITARY_DB), no position
+    # Military (see AIRCRAFT_DB), no position
     {"hex": "ae0004", "flight": "RCH801", "t": "C17", "alt_baro": 20000},
     # Taxiing right next to home
     {"hex": "a00005", "r": "N500GD", "t": "B738", "alt_baro": "ground",
      "lat": 32.874, "lon": -117.22743},
 ]
 
-# Same shape as the Mictronics aircraft database: hex -> [reg, type, flags, desc]
-MILITARY_DB = {
-    "AE0004": ["00-0001", "C17", "10", "Boeing C-17A Globemaster III"],
-    "A00001": ["N12345", "B738", "00", "Boeing 737-800"],
-}
+# Same shape as tar1090-db's aircraft.csv.gz:
+# hex;registration;type code;flags;type name;year;owner;
+AIRCRAFT_DB = gzip.compress(
+    b"A00001;N12345;B738;00;BOEING 737-800;2015;UNITED AIRLINES INC;\n"
+    b"A00009;N9PA;PA24;00;PIPER PA-24 Comanche;1959;BRAKE IT LLC;\n"
+    b"A0000A;N10CX;ZZZZ;00;CX4;;CANCELLED/NOT ASSIGNED;\n"
+    b"AE0004;00-0001;C17;10;BOEING C-17 Globemaster 3;;UNITED STATES AIR FORCE;\n"
+)
 
 
 def feeder_json(aircraft: list[dict] | None = None) -> str:
@@ -93,12 +97,12 @@ def config_dir(hass, tmp_path):
 def feeder(aioclient_mock):
     """Answer the feeder and the aircraft database. Returns a setter for the
     feeder's aircraft list."""
-    aioclient_mock.get(MILITARY_DB_URL, text=json.dumps(MILITARY_DB))
+    aioclient_mock.get(AIRCRAFT_DB_URL, content=AIRCRAFT_DB)
     aioclient_mock.get(FEEDER_URL, text=feeder_json())
 
     def set_aircraft(aircraft: list[dict]) -> None:
         aioclient_mock.clear_requests()
-        aioclient_mock.get(MILITARY_DB_URL, text=json.dumps(MILITARY_DB))
+        aioclient_mock.get(AIRCRAFT_DB_URL, content=AIRCRAFT_DB)
         aioclient_mock.get(FEEDER_URL, text=feeder_json(aircraft))
 
     return set_aircraft

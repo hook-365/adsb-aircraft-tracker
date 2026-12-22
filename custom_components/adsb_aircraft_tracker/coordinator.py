@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import gzip
+import io
 import json
 import logging
 import os
 from array import array
 from datetime import datetime, timedelta
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, NamedTuple
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -47,57 +50,93 @@ from .const import (
     EVENT_NEW_TYPE,
     LOGBOOK_BASELINE_DAYS,
     DEFAULT_UNITS,
-    MILITARY_DB_URL,
+    AIRCRAFT_DB_URL,
     PLANE_ALERT_DB_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class AircraftRegistry:
-    """Compact ICAO hex -> (registration, type code) lookup.
+class RegistryEntry(NamedTuple):
+    """What the aircraft database knows about one hex code."""
 
-    Fills in tail/type for feeders that don't send them (dump1090-fa/PiAware
-    and most bridges; readsb/tar1090 already include "r"/"t"). The Mictronics
-    DB has ~450k entries; a plain dict of them costs ~60 MB, so they're packed
-    into two int arrays plus one byte blob (~8 MB) and found by binary search.
+    registration: str | None = None
+    type_code: str | None = None
+    year: str | None = None
+    operator: str | None = None
+    description: str | None = None
+
+
+_NO_ENTRY = RegistryEntry()
+
+# Registry placeholders in the owner column that name nobody
+_NOT_AN_OWNER = frozenset({"CANCELLED/NOT ASSIGNED", "REGISTRATION PENDING"})
+
+
+class AircraftRegistry:
+    """Compact ICAO hex -> registration, type, year, owner, type name lookup.
+
+    Fills in what the feeder doesn't send: tail/type on dump1090-fa (PiAware)
+    and most bridges, owner/year/type name on everything that isn't readsb
+    or tar1090 with the extended database. tar1090-db has ~650k aircraft; a
+    plain dict of them costs well over 100 MB, so they're packed into int
+    arrays plus one byte blob (~30 MB) and found by binary search. The type
+    names repeat heavily (13k distinct), so each is stored once.
     """
 
-    def __init__(self, entries: dict[str, list[str]]) -> None:
-        rows = []
-        for icao_hex, info in entries.items():
-            if len(info) < 2 or not (info[0] or info[1]):
-                continue
-            try:
-                key = int(icao_hex, 16)
-            except ValueError:
-                continue
-            rows.append((key, f"{info[0]}\t{info[1]}".encode()))
-        rows.sort()
-        self._keys = array("I", (key for key, _ in rows))
-        self._offsets = array("I", [0])
-        chunks = []
-        for _, value in rows:
-            chunks.append(value)
-            self._offsets.append(self._offsets[-1] + len(value))
-        self._blob = b"".join(chunks)
+    def __init__(self, rows: Iterable[tuple[int, str, str, str, str, str]]) -> None:
+        """Build from (key, registration, type code, year, owner, type name)."""
+        keys = array("I")
+        offsets = array("I", [0])
+        desc_ids = array("I")
+        blob = bytearray()
+        descriptions: dict[str, int] = {"": 0}
+        in_order = True
+        for key, reg, type_code, year, operator, desc in rows:
+            if keys and key <= keys[-1]:
+                in_order = False
+            keys.append(key)
+            blob += f"{reg}\t{type_code}\t{year}\t{operator}".encode()
+            offsets.append(len(blob))
+            desc_ids.append(descriptions.setdefault(desc, len(descriptions)))
+        if not in_order:  # the published file is sorted; don't depend on it
+            order = sorted(range(len(keys)), key=keys.__getitem__)
+            sorted_blob = bytearray()
+            sorted_offsets = array("I", [0])
+            for i in order:
+                sorted_blob += blob[offsets[i]:offsets[i + 1]]
+                sorted_offsets.append(len(sorted_blob))
+            keys = array("I", (keys[i] for i in order))
+            desc_ids = array("I", (desc_ids[i] for i in order))
+            blob, offsets = sorted_blob, sorted_offsets
+        self._keys = keys
+        self._offsets = offsets
+        self._desc_ids = desc_ids
+        self._blob = bytes(blob)
+        self._descriptions = list(descriptions)
 
     def __len__(self) -> int:
         return len(self._keys)
 
-    def lookup(self, icao_hex: str | None) -> tuple[str | None, str | None]:
-        """Return (registration, type code) for a hex code, or (None, None)."""
+    def lookup(self, icao_hex: str | None) -> RegistryEntry:
+        """Return what is known about a hex code (every field None if nothing)."""
         try:
             key = int(icao_hex or "", 16)
         except ValueError:  # "~"-prefixed non-ICAO addresses, blanks
-            return None, None
+            return _NO_ENTRY
         i = bisect.bisect_left(self._keys, key)
         if i == len(self._keys) or self._keys[i] != key:
-            return None, None
-        reg, _, type_code = (
-            self._blob[self._offsets[i]:self._offsets[i + 1]].decode().partition("\t")
+            return _NO_ENTRY
+        reg, type_code, year, operator = (
+            self._blob[self._offsets[i]:self._offsets[i + 1]].decode().split("\t")
         )
-        return reg or None, type_code or None
+        return RegistryEntry(
+            reg or None,
+            type_code or None,
+            year or None,
+            operator or None,
+            self._descriptions[self._desc_ids[i]] or None,
+        )
 
 
 def _read_json_file(path: str) -> dict[str, Any] | None:
@@ -133,12 +172,12 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         # Load aircraft types database (will be loaded async after init)
         self.aircraft_types_db = {}
 
-        # Military aircraft database (tar1090-db / Mictronics), owned by the
-        # coordinator — all consumers (sensors, notify, intents) share it.
+        # Military aircraft database (the military-flagged part of tar1090-db),
+        # owned by the coordinator — all consumers (sensors, notify, intents) share it.
         self._military_database: dict[str, dict[str, str]] | None = None
         self._db_last_updated: datetime | None = None
         self._db_loading = False
-        # Registration/type for every aircraft in the same download
+        # Registration, type, year and owner of every aircraft in the same download
         self._registry: AircraftRegistry | None = None
 
         # Notable aircraft groups (plane-alert-db): hex -> group, operator,
@@ -650,12 +689,14 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         """Process and enrich individual aircraft data."""
         # readsb/tar1090 send registration ("r") and type ("t"); other
         # feeders don't, so fill them from the downloaded aircraft DB
-        tail = plane.get("r")
-        aircraft_type = plane.get("t")
-        if (not tail or not aircraft_type) and self._registry is not None:
-            db_tail, db_type = self._registry.lookup(plane.get("hex"))
-            tail = tail or db_tail
-            aircraft_type = aircraft_type or db_type
+        # (so are owner "ownOp", "year" and type name "desc", which only
+        # readsb/tar1090 with the extended database send)
+        known = (
+            self._registry.lookup(plane.get("hex"))
+            if self._registry is not None else _NO_ENTRY
+        )
+        tail = plane.get("r") or known.registration
+        aircraft_type = plane.get("t") or known.type_code
 
         # Get enhanced aircraft type information
         type_info = self.get_aircraft_type_info(aircraft_type)
@@ -695,7 +736,9 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         enhanced_description = type_info.get("description", "Unknown aircraft")
         if enhanced_description == "Unknown aircraft" or enhanced_description == aircraft_type:
             # Fallback to original description if no enhancement
-            enhanced_description = plane.get("desc", "Unknown aircraft")
+            enhanced_description = (
+                plane.get("desc") or known.description or "Unknown aircraft"
+            )
         
         return {
             # Basic identifiers
@@ -710,8 +753,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             "weight_class": type_info.get("weight_class", "Unknown"),
             "engine_count": type_info.get("engine_count", "Unknown"),
             "engine_type": type_info.get("engine_type", "Unknown"),
-            "operator": plane.get("ownOp"),
-            "year": plane.get("year"),
+            "operator": plane.get("ownOp") or known.operator,
+            "year": plane.get("year") or known.year,
             
             # Position and movement
             "latitude": plane.get("lat"),
@@ -762,15 +805,15 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         try:
             session = async_get_clientsession(self.hass)
             async with asyncio.timeout(60):
-                async with session.get(MILITARY_DB_URL) as response:
+                async with session.get(AIRCRAFT_DB_URL) as response:
                     if response.status != 200:
                         _LOGGER.warning(
                             "Failed to load military database: HTTP %d", response.status
                         )
                         return
-                    content = await response.text()
+                    content = await response.read()
 
-            # ~700k entries — parse and filter off the event loop
+            # ~650k rows, gzipped: unpack and parse off the event loop
             military_db, registry = await self.hass.async_add_executor_job(
                 _parse_aircraft_db, content
             )
@@ -778,7 +821,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             self._registry = registry
             self._db_last_updated = datetime.now()
             _LOGGER.info(
-                "Loaded %d military aircraft and %d registrations from tar1090-db",
+                "Loaded %d military aircraft and %d aircraft in all from tar1090-db",
                 len(military_db), len(registry),
             )
         except Exception as err:
@@ -897,24 +940,52 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         return {
             "database_loaded": self._military_database is not None,
             "database_size": len(self._military_database) if self._military_database else 0,
+            "aircraft_database_size": len(self._registry) if self._registry else 0,
             "last_updated": self._db_last_updated.isoformat() if self._db_last_updated else None,
             "last_updated_friendly": self._db_last_updated.strftime("%Y-%m-%d %H:%M:%S") if self._db_last_updated else "Never",
         }
 
 
 def _parse_aircraft_db(
-    content: str,
+    content: bytes,
 ) -> tuple[dict[str, dict[str, str]], AircraftRegistry]:
-    """Parse the Mictronics aircraft DB into the military subset (flag "10")
-    and a compact registration/type registry for all aircraft."""
-    db_data = json.loads(content)
-    military_db = {}
-    for icao_hex, aircraft_info in db_data.items():
-        if len(aircraft_info) >= 3 and aircraft_info[2] == "10":
-            military_db[icao_hex.upper()] = {
-                "tail": aircraft_info[0],
-                "type": aircraft_info[1],
-                "flag": aircraft_info[2],
-                "description": aircraft_info[3] if len(aircraft_info) > 3 else "",
-            }
-    return military_db, AircraftRegistry(db_data)
+    """Parse tar1090-db's aircraft.csv.gz into the military subset and a
+    compact registry of every aircraft.
+
+    One aircraft per line, no header:
+    hex;registration;type code;flags;type name;year;owner;
+    The first flag character is "1" for military (then interesting, PIA,
+    LADD). Read as a stream: the file is ~40 MB unpacked.
+    """
+    military_db: dict[str, dict[str, str]] = {}
+
+    def rows():
+        with gzip.open(
+            io.BytesIO(content), "rt", encoding="utf-8", errors="replace"
+        ) as lines:
+            for line in lines:
+                parts = line.rstrip("\r\n").split(";")
+                if len(parts) < 7:
+                    continue
+                icao_hex, reg, type_code, flags, desc, year, operator = parts[:7]
+                if flags[:1] == "1":
+                    military_db[icao_hex.upper()] = {
+                        "tail": reg,
+                        "type": type_code,
+                        "flag": flags,
+                        "description": desc,
+                    }
+                if operator in _NOT_AN_OWNER:
+                    operator = ""
+                if not (reg or type_code or operator or desc):
+                    continue
+                try:
+                    key = int(icao_hex, 16)
+                except ValueError:
+                    continue
+                if key > 0xFFFFFF:
+                    continue
+                yield key, reg, type_code, year, operator, desc
+
+    registry = AircraftRegistry(rows())
+    return military_db, registry

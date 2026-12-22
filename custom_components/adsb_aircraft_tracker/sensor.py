@@ -150,6 +150,7 @@ class ADSBClosestAircraftSensor(ADSBSensorBase):
             "aircraft_type": aircraft.get("aircraft_type"),
             "description": aircraft.get("description"),
             "operator": aircraft.get("operator"),
+            "year": aircraft.get("year"),
             "squawk": aircraft.get("squawk"),
             "emergency": aircraft.get("emergency"),
             "route_origin": aircraft.get("route_origin"),
@@ -522,7 +523,8 @@ class ADSBMilitaryDatabaseStatusSensor(ADSBSensorBase):
             "database_size": db_status.get("database_size", 0),
             "last_updated": db_status.get("last_updated"),
             "last_updated_friendly": db_status.get("last_updated_friendly", "Never"),
-            "source": "tar1090-db (Mictronics)",
+            "aircraft_database_size": db_status.get("aircraft_database_size", 0),
+            "source": "tar1090-db",
             "update_interval": "24 hours",
             "status": "OK" if db_status.get("database_loaded", False) else "Database not loaded",
         }

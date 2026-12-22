@@ -573,7 +573,7 @@ Details:
 Two more fields catch aircraft you can't list one by one:
 
 - **Watched Aircraft Types** takes ICAO type codes, e.g. `B52, C17, A388`. Every aircraft of that type alerts, whichever tail number it has. End a code with a star for everything that starts that way: `B74*` is every 747. The type code is what your feeder's map shows as the aircraft type.
-- **Watched Operators** takes owner or operator names, e.g. `NASA, Air Force`. An entry matches when it is part of the operator name, in any case: `air force` matches `United States Air Force`. This needs a feeder that sends operators (readsb or tar1090 with the extended aircraft database); without one the field does nothing.
+- **Watched Operators** takes owner or operator names, e.g. `NASA, Air Force`. An entry matches when it is part of the operator name, in any case: `air force` matches `United States Air Force`. Where the feeder sends no operator, the registered owner from the downloaded aircraft database is used, so this works with every feeder.
 
 A common type or a big airline alerts for every one of them, once per visit each. Start narrow.
 
@@ -1143,7 +1143,7 @@ cards:
 
 This integration uses the following open-source databases and APIs:
 
-- **[tar1090-db](https://github.com/Mictronics/readsb-protobuf)** by Mictronics - Military aircraft database with 16,896+ verified military aircraft ICAO hex codes
+- **[tar1090-db](https://github.com/wiedehopf/tar1090-db)** by wiedehopf - the aircraft database tar1090 uses, rebuilt daily: registration, type, year and owner for 600,000+ aircraft, and the military flag on 23,000+ of them
 - **[plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)** by sdr-enthusiasts and its contributors - the police, air ambulance, government, firefighting and coast guard aircraft behind the optional notable-aircraft groups. Made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/); the integration downloads it to your Home Assistant at runtime and does not redistribute it
 - **ICAO Aircraft Types Database** - Comprehensive aircraft type information for 85,000+ aircraft models
 - **[adsb.im](https://adsb.im)** - Flight route API for origin/destination airport lookups

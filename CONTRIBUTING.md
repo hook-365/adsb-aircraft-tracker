@@ -84,7 +84,7 @@ When reporting issues, please include:
 
 ## Database and Detection
 
-- **Military Database**: The integration uses the tar1090-db from Mictronics
+- **Aircraft Database**: [tar1090-db](https://github.com/wiedehopf/tar1090-db)'s `aircraft.csv.gz`, downloaded at runtime and parsed in `coordinator.py`. It fills in registration, type, year and owner for every aircraft; its military flag is the military database
 - **Detection Logic**: Database-only approach for accuracy
 - **No Pattern Matching**: Intentionally removed to prevent false positives
 - **Notable Aircraft** (police, air ambulance, government, firefighting, coast guard): hex-code matches against [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), parsed in `notable.py`. It is ODbL-licensed: download it at runtime, never commit a copy to this repository

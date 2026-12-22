@@ -126,7 +126,7 @@
           "emergency_notifications": "Receive immediate alerts for aviation emergency codes: 7700 (general emergency), 7600 (radio failure), 7500 (hijack). These are critical aviation safety signals that are rare but important to monitor.",
           "watchlist": "Your own list of aircraft to be alerted about whenever one comes into range: tail numbers (registrations), ICAO hex codes or callsigns, separated by commas, e.g. N628TS, 3C6444, RCH285. Upper or lower case and dashes don't matter. Leave empty for no watched-aircraft alerts.",
           "watchlist_types": "Also alert for every aircraft of these types, whichever tail number it has: ICAO type codes separated by commas, e.g. B52, C17, A388. End a code with a star for everything that starts that way: B74* is every 747. Leave empty for none.",
-          "watchlist_operators": "Also alert for aircraft of these owners or operators, separated by commas, e.g. NASA, Air Force. An entry matches when it is part of the operator name the feeder reports, in any case. Needs a feeder that sends operators (readsb or tar1090 with the extended database). Leave empty for none."
+          "watchlist_operators": "Also alert for aircraft of these owners or operators, separated by commas, e.g. NASA, Air Force. An entry matches when it is part of the operator name, in any case. Where the feeder sends no operator, the registered owner from the downloaded aircraft database is used. Leave empty for none."
         }
       },
       "notable": {

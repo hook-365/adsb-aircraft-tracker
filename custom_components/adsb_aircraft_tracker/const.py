@@ -11,10 +11,11 @@ DOMAIN = "adsb_aircraft_tracker"
 # Bump BOTH with scripts/release.sh X.Y.Z — CI fails if they differ.
 INTEGRATION_VERSION = "1.14.0"
 
-# tar1090-db (Mictronics) military aircraft database
-MILITARY_DB_URL = (
-    "https://raw.githubusercontent.com/Mictronics/readsb-protobuf"
-    "/dev/webapp/src/db/aircrafts.json"
+# tar1090-db, the aircraft database tar1090 itself uses (rebuilt daily):
+# registration, type, year and owner of every aircraft, and the military flag
+AIRCRAFT_DB_URL = (
+    "https://raw.githubusercontent.com/wiedehopf/tar1090-db"
+    "/csv/aircraft.csv.gz"
 )
 MILITARY_DB_REFRESH_INTERVAL = timedelta(hours=24)
 

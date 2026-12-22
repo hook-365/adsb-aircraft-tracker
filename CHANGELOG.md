@@ -10,6 +10,28 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Owner, year and type name for every aircraft.** The owner or operator,
+  the year built and the full type name used to come only from a feeder
+  running readsb or tar1090 with the extended database. They are now filled
+  in from the downloaded aircraft database for any feeder, so the cards, the
+  `{operator}` field in notifications and **Watched Operators** work on
+  PiAware/dump1090-fa as well. What the feeder sends still wins. The closest
+  aircraft sensor has a new `year` attribute, and the Military Database
+  Status sensor a new `aircraft_database_size` attribute: the number of
+  aircraft the database knows, military or not
+  ([#18](https://github.com/hook-365/adsb-aircraft-tracker/issues/18)).
+
+### Changed
+- **Aircraft database: now tar1090-db itself.** The integration downloads
+  the database tar1090 uses (rebuilt daily, about 600,000 aircraft) in place
+  of the Mictronics copy, which was last updated in June and has about
+  443,000. More aircraft get a tail number and a type, and the military
+  database grows from about 16,900 to about 23,400 aircraft, so expect a few
+  more military detections. The download is smaller (9 MB instead of 14 MB)
+  and takes less memory to read; the database kept in memory grows by about
+  20 MB.
+
 ## [1.14.0] - 2026-12-20
 
 ### Added

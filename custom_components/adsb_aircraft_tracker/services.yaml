@@ -19,7 +19,7 @@ get_aircraft_details:
 
 load_military_database:
   name: Load Military Database
-  description: Manually load the military aircraft database from tar1090-db (and plane-alert-db, when notable aircraft are turned on)
+  description: Manually load the aircraft database (all aircraft, and the military ones among them) from tar1090-db (and plane-alert-db, when notable aircraft are turned on)
 
 install_sentences:
   name: Install Voice Sentences

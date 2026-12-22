@@ -30,6 +30,10 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.adsb_aircraft_tracker import alert_text
 from custom_components.adsb_aircraft_tracker import sensor as sensor_module
 
+from custom_components.adsb_aircraft_tracker.coordinator import (
+    AircraftRegistry,
+    RegistryEntry,
+)
 from custom_components.adsb_aircraft_tracker.const import (
     CONF_CLOSE_AIRCRAFT_ENABLED,
     CONF_EMERGENCY_NOTIFICATIONS,
@@ -151,6 +155,60 @@ async def test_military_detection(hass, feeder):
     by_hex = {a["hex"]: a for a in aircraft}
     assert by_hex["ae0004"]["alert_category"] == "military"
     assert by_hex["a00001"]["alert_category"] is None
+
+
+async def test_aircraft_database_fills_what_the_feeder_leaves_out(hass, feeder):
+    entry = await setup_entry(hass)
+    coordinator = coordinator_of(hass, entry)
+    feeder([
+        # Tail and type from the feeder, owner and year from the database
+        {"hex": "a00001", "r": "N12345", "t": "B738"},
+        # Nothing but the hex code, as dump1090-fa sends it
+        {"hex": "a00009"},
+        # What the feeder does send wins over the database
+        {"hex": "ae0004", "ownOp": "Air Mobility Command", "year": "2001"},
+        # A type code with no name of its own, and a registry placeholder
+        # where the owner would be
+        {"hex": "a0000a"},
+        # Not in the database at all
+        {"hex": "a0ffff"},
+    ])
+    await coordinator.async_refresh()
+    aircraft = {a["hex"]: a for a in coordinator.data["aircraft"]}
+
+    assert aircraft["a00001"]["operator"] == "UNITED AIRLINES INC"
+    assert aircraft["a00001"]["year"] == "2015"
+    assert aircraft["a00009"]["tail"] == "N9PA"
+    assert aircraft["a00009"]["aircraft_type"] == "PA24"
+    assert aircraft["a00009"]["operator"] == "BRAKE IT LLC"
+    assert aircraft["a00009"]["year"] == "1959"
+    assert aircraft["ae0004"]["operator"] == "Air Mobility Command"
+    assert aircraft["ae0004"]["year"] == "2001"
+    assert aircraft["a0000a"]["description"] == "CX4"
+    assert aircraft["a0000a"]["operator"] is None
+    assert aircraft["a0ffff"]["tail"] == "Unknown"
+    assert aircraft["a0ffff"]["operator"] is None
+
+    status = coordinator.get_military_database_status()
+    assert status["database_size"] == 1
+    assert status["aircraft_database_size"] == 4
+
+
+def test_aircraft_registry_sorts_an_unsorted_file():
+    registry = AircraftRegistry([
+        (0xA00002, "N2", "C172", "1980", "Second Owner", "CESSNA 172"),
+        (0xA00001, "N1", "", "", "", ""),
+        (0xA00003, "", "B738", "", "", "CESSNA 172"),
+    ])
+    assert len(registry) == 3
+    assert registry.lookup("a00001") == RegistryEntry("N1", None, None, None, None)
+    assert registry.lookup("A00002") == RegistryEntry(
+        "N2", "C172", "1980", "Second Owner", "CESSNA 172"
+    )
+    assert registry.lookup("a00003").description == "CESSNA 172"
+    assert registry.lookup("a00004") == RegistryEntry()
+    assert registry.lookup("~a00001") == RegistryEntry()
+    assert registry.lookup(None) == RegistryEntry()
 
 
 async def test_feeder_down_at_startup_is_retried(hass, aioclient_mock):
