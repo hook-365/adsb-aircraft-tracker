@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-22
+
 ### Added
 - Owner, year built and full type name are now filled in for every aircraft
   on any feeder, from tar1090's own daily-updated database
@@ -389,7 +391,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.15.0
 [1.14.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.14.0
 [1.13.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.13.0
 [1.12.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.12.1

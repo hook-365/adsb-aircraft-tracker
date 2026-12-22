@@ -9,7 +9,7 @@ DOMAIN = "adsb_aircraft_tracker"
 # Home Assistant reads manifest.json; our code (device sw_version, the
 # route-lookup User-Agent, the card cache-buster) reads this constant.
 # Bump BOTH with scripts/release.sh X.Y.Z — CI fails if they differ.
-INTEGRATION_VERSION = "1.14.0"
+INTEGRATION_VERSION = "1.15.0"
 
 # tar1090-db, the aircraft database tar1090 itself uses (rebuilt daily):
 # registration, type, year and owner of every aircraft, and the military flag
