@@ -83,6 +83,12 @@ Every card finds your tracker's entities by itself, so they work whatever your e
 
 ![ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png)
 
+*The radar card, drawn from sample traffic around Seattle.*
+
+![ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png)
+
+*The logbook card, with the [logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) turned on.*
+
 See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) for each card's YAML options, the radar card and [photos on the cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md#photos-on-the-cards).
 
 ## Documentation
