@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-22
+
 ### Added
 - **UAT (978 MHz) aircraft.** If your feeder also has a 978 MHz receiver whose
   aircraft are in a list of their own (PiAware with dump978-fa, tar1090 with
@@ -463,7 +465,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.16.1...HEAD
+[1.16.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.1
 [1.16.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.0
 [1.15.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.15.0
 [1.14.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.14.0
