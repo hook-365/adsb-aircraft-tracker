@@ -16,7 +16,13 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import notable
-from .const import DOMAIN, INTEGRATION_VERSION, SUGGESTED_OBJECT_IDS
+from .const import (
+    ADSBFI_HOME_URL,
+    DOMAIN,
+    INTEGRATION_VERSION,
+    SOURCE_ADSBFI,
+    SUGGESTED_OBJECT_IDS,
+)
 from .coordinator import ADSBDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,12 +96,21 @@ class ADSBSensorBase(CoordinatorEntity, SensorEntity):
         self.entity_id = f"sensor.{SUGGESTED_OBJECT_IDS[sensor_type]}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, config_entry.entry_id)},
-            name=f"ADSB Tracker ({coordinator.adsb_host})",
+            name=f"ADSB Tracker ({coordinator.source_label})",
             manufacturer="ADSB Aircraft Tracker",
             model="Aircraft Tracker",
             sw_version=INTEGRATION_VERSION,
-            configuration_url=coordinator.adsb_url,
+            configuration_url=coordinator.configuration_url,
         )
+
+    # False on sensors whose state is not the live aircraft list (database
+    # status, logbook): those never carry the adsb.fi credit
+    _live_data = True
+
+    @property
+    def attribution(self) -> str | None:
+        """"Data from adsb.fi" while the aircraft list is theirs, else nothing."""
+        return self.coordinator.attribution if self._live_data else None
 
 
 
@@ -136,6 +151,7 @@ class ADSBClosestAircraftSensor(ADSBSensorBase):
         
         return {
             "hex": aircraft.get("hex"),
+            "source": aircraft.get("source"),
             "tail": aircraft.get("tail"),
             "flight": aircraft.get("flight"),
             "distance_mi": aircraft.get("distance_mi"),
@@ -215,6 +231,7 @@ class ADSBTopAircraftSensor(ADSBSensorBase):
         for i, aircraft in enumerate(aircraft_list, 1):
             attributes[f"aircraft_{i}"] = {
                 "hex": aircraft.get("hex"),
+                "source": aircraft.get("source"),
                 "tail": aircraft.get("tail"),
                 "flight": aircraft.get("flight"),
                 "distance_mi": aircraft.get("distance_mi"),
@@ -301,6 +318,7 @@ class ADSBMilitaryDetailsSensor(ADSBSensorBase):
             for i, aircraft in enumerate(military_aircraft, 1):
                 aircraft_info = {
                     "hex": aircraft.get("hex"),
+                    "source": aircraft.get("source"),
                     "tail": aircraft.get("tail", "Unknown"),
                     "flight": aircraft.get("flight") or "",
                     "distance_mi": aircraft.get("distance_mi", 0),
@@ -368,6 +386,7 @@ class ADSBNotableAircraftSensor(ADSBSensorBase):
             "aircraft": [
                 {
                     "hex": aircraft.get("hex"),
+                    "source": aircraft.get("source"),
                     "tail": aircraft.get("tail", "Unknown"),
                     "flight": aircraft.get("flight") or "",
                     "alert_category": aircraft.get("alert_category"),
@@ -438,7 +457,12 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return all aircraft details as attributes."""
         if not self.coordinator.data or not self.coordinator.data.get("aircraft"):
-            return {"status": "No aircraft detected"}
+            return {
+                "status": "No aircraft detected",
+                "data_source": self.coordinator.active_source,
+                "distance_unit": self.coordinator.get_distance_unit(),
+                "distance_limit_mi": self.coordinator.distance_limit,
+            }
         
         aircraft_list = self.coordinator.data["aircraft"]
         # Distance filter information
@@ -451,16 +475,29 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
         attributes = {
             "total_aircraft": len(aircraft_list),
             "distance_filter": distance_text,
-            "data_source": "ADSB Feeder",
+            # For the radar card: the label of the distance unit in use (mi,
+            # km or nm) and the range limit in miles (0 = none)
+            "distance_unit": self.coordinator.get_distance_unit(),
+            "distance_limit_mi": distance_limit,
+            # What the last poll used: "local" (the feeder), "adsbfi", or
+            # "merged" (the feeder's list with adsb.fi's merged in)
+            "data_source": self.coordinator.active_source,
             "last_update": self.coordinator.data.get("last_update"),
             "total_messages": self.coordinator.data.get("total_messages"),
-            "source_url": self.coordinator.adsb_url,
+            "source_url": (
+                # The feeder's, also for a merged list; adsb.fi when the
+                # list is theirs alone
+                (self.coordinator.adsb_url or ADSBFI_HOME_URL)
+                if self.coordinator.active_source != SOURCE_ADSBFI
+                else ADSBFI_HOME_URL
+            ),
         }
         
         # Add each aircraft with full details
         for i, aircraft in enumerate(aircraft_list, 1):
             aircraft_info = {
                 "hex": aircraft.get("hex"),
+                "source": aircraft.get("source"),
                 "tail": aircraft.get("tail"),
                 "flight": aircraft.get("flight") or "",
                 "distance_mi": aircraft.get("distance_mi"),
@@ -495,6 +532,8 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
 
 class ADSBMilitaryDatabaseStatusSensor(ADSBSensorBase):
     """Sensor for military database status monitoring."""
+
+    _live_data = False
     
     def __init__(
         self,
@@ -543,6 +582,7 @@ class ADSBLogbookSensorBase(ADSBSensorBase):
     SENSOR_TYPE = ""
     NAME = ""
     ICON = ""
+    _live_data = False
 
     def __init__(
         self, coordinator: ADSBDataUpdateCoordinator, config_entry: ConfigEntry

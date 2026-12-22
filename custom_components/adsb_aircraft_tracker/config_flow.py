@@ -29,6 +29,18 @@ from .const import (
     CONF_ADSB_PORT,
     CONF_ADSB_PATH,
     CONF_UPDATE_INTERVAL,
+    CONF_DATA_SOURCE,
+    SOURCE_LOCAL,
+    SOURCE_ADSBFI,
+    SOURCE_LOCAL_FALLBACK,
+    SOURCE_MERGED,
+    CONF_ONLINE_INTERVAL,
+    DEFAULT_ONLINE_INTERVAL,
+    MAX_ONLINE_INTERVAL,
+    DATA_SOURCES,
+    DEFAULT_DATA_SOURCE,
+    ONLINE_MIN_INTERVAL,
+    ADSBFI_HOME_URL,
     CONF_DISTANCE_LIMIT,
     CONF_NOTIFICATION_DEVICE,
     CONF_EXTERNAL_URL,
@@ -123,19 +135,117 @@ def _edited(submitted: float, shown: float, stored: float, convert) -> float:
     return stored if submitted == shown else convert(submitted)
 
 
-def get_user_data_schema(hass=None):
-    """Get the user data schema with helpful defaults and labels."""
-    max_distance = _setup_units(hass).distance_to_display(MAX_DISTANCE_LIMIT_MI, 0)
+# Unique id of the one entry that has no feeder of its own
+ADSBFI_UNIQUE_ID = "adsbfi"
+ADSBFI_TITLE = "ADSB Aircraft Tracker (adsb.fi)"
 
+# {adsbfi_url} in the texts of the steps that offer or describe adsb.fi
+ADSBFI_PLACEHOLDERS = {"adsbfi_url": ADSBFI_HOME_URL}
+
+
+def entry_data_source(entry) -> str:
+    """Where an entry's aircraft list comes from.
+
+    Set at setup (entry data) and changed in the options; entries from
+    before the choice existed have neither and are local-only.
+    """
+    source = entry.options.get(
+        CONF_DATA_SOURCE, entry.data.get(CONF_DATA_SOURCE, DEFAULT_DATA_SOURCE)
+    )
+    return source if source in DATA_SOURCES else DEFAULT_DATA_SOURCE
+
+
+def _source_selector(sources) -> SelectSelector:
+    """Dropdown of data sources; the labels are in strings.json."""
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=list(sources),
+            mode=SelectSelectorMode.DROPDOWN,
+            translation_key="data_source",
+        )
+    )
+
+
+def _interval_too_fast(source: str, interval: int) -> bool:
+    """True if this refresh rate is faster than adsb.fi may be asked.
+
+    Applies where the refresh rate is also adsb.fi's: adsb.fi alone and the
+    fallback. In the merged mode it only drives the local feeder, and adsb.fi
+    has a clock of its own (CONF_ONLINE_INTERVAL).
+    """
+    return source in (SOURCE_ADSBFI, SOURCE_LOCAL_FALLBACK) and interval < ONLINE_MIN_INTERVAL
+
+
+def _online_interval_field(default: int = DEFAULT_ONLINE_INTERVAL) -> dict:
+    """How often the merged mode asks adsb.fi."""
+    return {
+        vol.Optional(CONF_ONLINE_INTERVAL, default=default): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=ONLINE_MIN_INTERVAL, max=MAX_ONLINE_INTERVAL),
+        ),
+    }
+
+
+# Placeholders of the forms that hold a refresh rate
+INTERVAL_PLACEHOLDERS = {
+    "min_interval": str(ONLINE_MIN_INTERVAL),
+    "max_online_interval": str(MAX_ONLINE_INTERVAL),
+    "default_online_interval": str(DEFAULT_ONLINE_INTERVAL),
+}
+
+
+def _default_interval(source: str, interval: int = DEFAULT_UPDATE_INTERVAL) -> int:
+    """Refresh rate to pre-fill for a source."""
+    if source in (SOURCE_ADSBFI, SOURCE_LOCAL_FALLBACK):
+        return max(interval, ONLINE_MIN_INTERVAL)
+    return interval
+
+
+def _data_fields(hass, source: str, defaults: dict[str, Any]) -> dict:
+    """The fields every source has: refresh rate and range."""
+    max_distance = _setup_units(hass).distance_to_display(MAX_DISTANCE_LIMIT_MI, 0)
+    return {
+        vol.Optional(
+            CONF_UPDATE_INTERVAL,
+            default=defaults.get(CONF_UPDATE_INTERVAL, _default_interval(source)),
+        ): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
+        vol.Optional(
+            CONF_DISTANCE_LIMIT,
+            default=defaults.get(CONF_DISTANCE_LIMIT, DEFAULT_DISTANCE_LIMIT),
+        ): vol.All(vol.Coerce(int), vol.Range(min=0, max=max_distance)),
+    }
+
+
+def get_user_data_schema(hass=None, source: str = SOURCE_LOCAL, defaults: dict[str, Any] | None = None):
+    """The feeder form: host, port and path, then refresh rate and range.
+
+    `defaults` is what was last typed, so a rejected form comes back filled in.
+    """
+    defaults = defaults or {}
+    host_key = (
+        vol.Required(CONF_ADSB_HOST, default=defaults[CONF_ADSB_HOST])
+        if defaults.get(CONF_ADSB_HOST)
+        else vol.Required(CONF_ADSB_HOST)
+    )
     return vol.Schema(
         {
-            vol.Required(CONF_ADSB_HOST): str,
-            vol.Optional(CONF_ADSB_PORT, default=DEFAULT_ADSB_PORT): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
-            vol.Optional(CONF_ADSB_PATH, default=""): str,
-            vol.Optional(CONF_UPDATE_INTERVAL, default=DEFAULT_UPDATE_INTERVAL): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
-            vol.Optional(CONF_DISTANCE_LIMIT, default=DEFAULT_DISTANCE_LIMIT): vol.All(vol.Coerce(int), vol.Range(min=0, max=max_distance)),
+            host_key: str,
+            vol.Optional(CONF_ADSB_PORT, default=defaults.get(CONF_ADSB_PORT, DEFAULT_ADSB_PORT)): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+            vol.Optional(CONF_ADSB_PATH, default=defaults.get(CONF_ADSB_PATH, "")): str,
+            **_data_fields(hass, source, defaults),
+            # adsb.fi's own clock, asked only where it has one
+            **(
+                _online_interval_field(defaults.get(CONF_ONLINE_INTERVAL, DEFAULT_ONLINE_INTERVAL))
+                if source == SOURCE_MERGED
+                else {}
+            ),
         }
     )
+
+
+def get_online_data_schema(hass=None, defaults: dict[str, Any] | None = None):
+    """The adsb.fi-only form: nothing to connect to, just refresh rate and range."""
+    return vol.Schema(_data_fields(hass, SOURCE_ADSBFI, defaults or {}))
 
 
 def _normalize_path(path: str) -> str:
@@ -269,10 +379,74 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Handle the initial step."""
+        """First step: where the aircraft list comes from."""
+        if user_input is not None:
+            self._source = user_input[CONF_DATA_SOURCE]
+            if self._source == SOURCE_ADSBFI:
+                # One adsb.fi entry per Home Assistant: it has no feeder to
+                # tell entries apart, and a second one would double the polling
+                await self.async_set_unique_id(ADSBFI_UNIQUE_ID)
+                self._abort_if_unique_id_configured(error="adsbfi_already_configured")
+                return await self.async_step_online()
+            return await self.async_step_local()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_DATA_SOURCE, default=DEFAULT_DATA_SOURCE): _source_selector(DATA_SOURCES),
+                }
+            ),
+            description_placeholders=ADSBFI_PLACEHOLDERS,
+        )
+
+    def _store_user_input(self, user_input: dict[str, Any]) -> None:
+        """Keep a setup form's values as the entry data to be."""
+        self._user_input = {**user_input, CONF_DATA_SOURCE: self._source}
+        # The range was typed in Home Assistant's distance unit;
+        # it is stored in miles
+        limit = user_input.get(CONF_DISTANCE_LIMIT, 0)
+        self._user_input[CONF_DISTANCE_LIMIT] = _edited(
+            limit, 0, 0, _setup_units(self.hass).distance_from_display
+        )
+
+    async def async_step_online(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """adsb.fi only: refresh rate and range. Nothing is contacted here."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            if _interval_too_fast(self._source, user_input[CONF_UPDATE_INTERVAL]):
+                errors[CONF_UPDATE_INTERVAL] = "interval_too_fast"
+            else:
+                self._store_user_input(user_input)
+                self._title = ADSBFI_TITLE
+                self._validation_info = {}
+                return await self.async_step_summary()
+
+        return self.async_show_form(
+            step_id="online",
+            data_schema=get_online_data_schema(self.hass, user_input),
+            errors=errors,
+            description_placeholders={
+                **ADSBFI_PLACEHOLDERS,
+                "distance_unit": _setup_units(self.hass).distance_name,
+                **INTERVAL_PLACEHOLDERS,
+            },
+        )
+
+    async def async_step_local(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """The local feeder: asked for and checked in both local modes."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None and _interval_too_fast(
+            self._source, user_input[CONF_UPDATE_INTERVAL]
+        ):
+            errors[CONF_UPDATE_INTERVAL] = "interval_too_fast"
+        elif user_input is not None:
             try:
                 info = await validate_input(self.hass, user_input)
 
@@ -286,13 +460,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
                 # Store the basic config and validation info, pinning the
                 # data path that answered so the coordinator doesn't re-probe
-                self._user_input = {**user_input, CONF_ADSB_PATH: info["path"]}
-                # The range was typed in Home Assistant's distance unit;
-                # it is stored in miles
-                limit = user_input.get(CONF_DISTANCE_LIMIT, 0)
-                self._user_input[CONF_DISTANCE_LIMIT] = _edited(
-                    limit, 0, 0, _setup_units(self.hass).distance_from_display
-                )
+                self._store_user_input({**user_input, CONF_ADSB_PATH: info["path"]})
                 self._title = info["title"]
                 self._validation_info = info
                 return await self.async_step_summary()
@@ -314,11 +482,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
 
         return self.async_show_form(
-            step_id="user",
-            data_schema=get_user_data_schema(self.hass),
+            step_id="local",
+            data_schema=get_user_data_schema(self.hass, self._source, user_input),
             errors=errors,
             description_placeholders={
                 "distance_unit": _setup_units(self.hass).distance_name,
+                **INTERVAL_PLACEHOLDERS,
             },
         )
 
@@ -341,11 +510,24 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         aircraft_count = info.get("aircraft_count", 0)
         last_update = info.get("last_update")
 
-        summary_text = f"✅ **Connection Successful!**\n\n"
-        summary_text += f"🛜 **Found:** {aircraft_count} aircraft currently tracked\n"
-        if last_update:
-            summary_text += f"🕐 **Last Update:** {last_update}\n"
-        summary_text += f"📡 **Source:** {self._user_input[CONF_ADSB_HOST]}:{self._user_input[CONF_ADSB_PORT]}{self._user_input[CONF_ADSB_PATH]}\n\n"
+        if self._source == SOURCE_ADSBFI:
+            # No feeder was contacted, and adsb.fi is first asked once the
+            # integration starts
+            summary_text = f"🌐 **Source:** [adsb.fi]({ADSBFI_HOME_URL}), around your Home Assistant home location\n\n"
+        else:
+            summary_text = f"✅ **Connection Successful!**\n\n"
+            summary_text += f"🛜 **Found:** {aircraft_count} aircraft currently tracked\n"
+            if last_update:
+                summary_text += f"🕐 **Last Update:** {last_update}\n"
+            summary_text += f"📡 **Source:** {self._user_input[CONF_ADSB_HOST]}:{self._user_input[CONF_ADSB_PORT]}{self._user_input[CONF_ADSB_PATH]}"
+            if self._source == SOURCE_LOCAL_FALLBACK:
+                summary_text += f", with [adsb.fi]({ADSBFI_HOME_URL}) as fallback"
+            elif self._source == SOURCE_MERGED:
+                summary_text += (
+                    f" + [adsb.fi]({ADSBFI_HOME_URL}), merged every "
+                    f"{self._user_input.get(CONF_ONLINE_INTERVAL, DEFAULT_ONLINE_INTERVAL)} seconds"
+                )
+            summary_text += "\n\n"
         summary_text += "You can set up notifications and alerts now, or configure them later in the integration options."
 
         schema = vol.Schema({
@@ -504,17 +686,25 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             })
         })
 
-        current_host = self.config_entry.data.get(CONF_ADSB_HOST, "unknown")
-        current_port = self.config_entry.data.get(CONF_ADSB_PORT, DEFAULT_ADSB_PORT)
-
         return self.async_show_form(
             step_id="init",
             data_schema=schema,
-            description_placeholders={
-                "current_host": current_host,
-                "current_port": str(current_port),
-            },
+            description_placeholders={"current_source": self._source_text()},
         )
+
+    def _source_text(self) -> str:
+        """Where the aircraft list comes from, for the first options page."""
+        data = self.config_entry.data
+        source = entry_data_source(self.config_entry)
+        host = data.get(CONF_ADSB_HOST)
+        if source == SOURCE_ADSBFI or not host:
+            return "adsb.fi"
+        feeder = f"{host}:{data.get(CONF_ADSB_PORT, DEFAULT_ADSB_PORT)}"
+        if source == SOURCE_LOCAL_FALLBACK:
+            return f"{feeder}, adsb.fi as fallback"
+        if source == SOURCE_MERGED:
+            return f"{feeder} + adsb.fi (merged)"
+        return feeder
 
     def _units(self) -> UnitSystem:
         """Units the threshold fields are shown and entered in."""
@@ -572,23 +762,48 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         shown_distance = units.distance_to_display(current_distance, 0)
         max_distance = units.distance_to_display(MAX_DISTANCE_LIMIT_MI, 0)
 
-        if user_input is not None:
-            if CONF_DISTANCE_LIMIT in user_input:
-                user_input[CONF_DISTANCE_LIMIT] = _edited(
-                    user_input[CONF_DISTANCE_LIMIT], shown_distance,
-                    current_distance, units.distance_from_display,
-                )
+        # An entry set up for adsb.fi alone has no feeder address to go
+        # back to, so the local modes are only offered when there is one
+        has_host = bool(current_data.get(CONF_ADSB_HOST))
+        sources = DATA_SOURCES if has_host else (SOURCE_ADSBFI,)
+        current_source = entry_data_source(self.config_entry) if has_host else SOURCE_ADSBFI
+        current_online = current_options.get(
+            CONF_ONLINE_INTERVAL, current_data.get(CONF_ONLINE_INTERVAL, DEFAULT_ONLINE_INTERVAL)
+        )
 
-            # Merge over existing options — each step only edits its own
-            # fields, so replacing wholesale would wipe the other step's
-            return self.async_create_entry(
-                title="",
-                data={**self.config_entry.options, **user_input},
-            )
+        if user_input is not None:
+            source = user_input.get(CONF_DATA_SOURCE, current_source)
+            interval = user_input.get(CONF_UPDATE_INTERVAL, current_update)
+            if _interval_too_fast(source, interval):
+                errors[CONF_UPDATE_INTERVAL] = "interval_too_fast"
+                # Show the form again as it was sent
+                current_source = source
+                current_update = interval
+                current_online = user_input.get(CONF_ONLINE_INTERVAL, current_online)
+                shown_distance = user_input.get(CONF_DISTANCE_LIMIT, shown_distance)
+                current_contact = user_input.get(CONF_ROUTE_API_CONTACT, "")
+                current_photos = user_input.get(CONF_AIRCRAFT_PHOTOS, current_photos)
+            else:
+                if CONF_DISTANCE_LIMIT in user_input:
+                    user_input[CONF_DISTANCE_LIMIT] = _edited(
+                        user_input[CONF_DISTANCE_LIMIT], shown_distance,
+                        current_distance, units.distance_from_display,
+                    )
+
+                # Merge over existing options — each step only edits its own
+                # fields, so replacing wholesale would wipe the other step's
+                return self.async_create_entry(
+                    title="",
+                    data={**self.config_entry.options, **user_input},
+                )
 
         basic_schema = vol.Schema(
             {
+                vol.Required(CONF_DATA_SOURCE, default=current_source): _source_selector(sources),
                 vol.Optional(CONF_UPDATE_INTERVAL, default=current_update): vol.All(vol.Coerce(int), vol.Range(min=5, max=300)),
+                # Only the merged mode uses it, but the mode is chosen on
+                # this same form, so it is there for every entry that could
+                **(_online_interval_field(current_online) if has_host else {}),
                 vol.Optional(CONF_DISTANCE_LIMIT, default=shown_distance): vol.All(vol.Coerce(int), vol.Range(min=0, max=max_distance)),
                 vol.Optional(CONF_ROUTE_API_CONTACT, description={"suggested_value": current_contact}): str,
                 vol.Optional(CONF_AIRCRAFT_PHOTOS, default=current_photos): bool,
@@ -599,7 +814,11 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             step_id="basic_settings",
             data_schema=basic_schema,
             errors=errors,
-            description_placeholders={"distance_unit": units.distance_name},
+            description_placeholders={
+                **ADSBFI_PLACEHOLDERS,
+                "distance_unit": units.distance_name,
+                **INTERVAL_PLACEHOLDERS,
+            },
         )
 
     async def async_step_notifications_settings(

@@ -34,7 +34,7 @@ from .const import (
     MILITARY_DB_REFRESH_INTERVAL,
     LOGBOOK_FLUSH_INTERVAL,
 )
-from .coordinator import ADSBDataUpdateCoordinator
+from .coordinator import ADSBDataUpdateCoordinator, clear_local_failures
 from .notify import ADSBNotificationManager
 from .database_updater import async_setup_database_services
 
@@ -48,6 +48,9 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 CARD_URL = f"/{DOMAIN}/adsb-aircraft-tracker-card.js"
+# Airport and runway outlines for the radar card (OurAirports, public domain;
+# rebuilt with scripts/update-airports.sh). The card fetches it once per page.
+AIRPORTS_URL = f"/{DOMAIN}/airports.json"
 
 
 def _file_digest(path: str) -> str:
@@ -65,6 +68,7 @@ async def _async_register_card(hass: HomeAssistant) -> None:
     path = os.path.join(frontend_dir, "adsb-aircraft-tracker-card.js")
     # The overhead-cone diagram shown in the notification options dialog
     diagram = os.path.join(frontend_dir, "overhead-cone.svg")
+    airports = os.path.join(frontend_dir, "airports.json")
     try:
         from homeassistant.components.http import StaticPathConfig
 
@@ -72,11 +76,13 @@ async def _async_register_card(hass: HomeAssistant) -> None:
             [
                 StaticPathConfig(CARD_URL, path, cache_headers=False),
                 StaticPathConfig(OVERHEAD_DIAGRAM_URL, diagram, cache_headers=False),
+                StaticPathConfig(AIRPORTS_URL, airports, cache_headers=False),
             ]
         )
     except ImportError:  # HA < 2024.7
         hass.http.register_static_path(CARD_URL, path, cache_headers=False)
         hass.http.register_static_path(OVERHEAD_DIAGRAM_URL, diagram, cache_headers=False)
+        hass.http.register_static_path(AIRPORTS_URL, airports, cache_headers=False)
     # Version + content hash bust browser caches when the card changes,
     # including dev builds that don't bump the version
     digest = await hass.async_add_executor_job(_file_digest, path)
@@ -122,7 +128,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             version=INTEGRATION_VERSION,
             contact=entry.options.get(CONF_ROUTE_API_CONTACT, ""),
         )
-    state_client = StateClient(hass)
+    state_client = StateClient(
+        hass,
+        version=INTEGRATION_VERSION,
+        contact=entry.options.get(CONF_ROUTE_API_CONTACT, ""),
+    )
 
     # Store coordinator, notification manager, route client, state client in hass data
     hass.data.setdefault(DOMAIN, {})
@@ -582,6 +592,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete this feeder's logbook file when the integration entry is removed."""
+    clear_local_failures(hass, entry.entry_id)
     path = hass.config.path(DOMAIN, f"logbook_{entry.entry_id}.db")
 
     def _remove() -> None:

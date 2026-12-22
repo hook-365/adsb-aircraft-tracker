@@ -51,12 +51,17 @@ class ADSBBinarySensorBase(CoordinatorEntity, BinarySensorEntity):
         self.entity_id = f"binary_sensor.{SUGGESTED_OBJECT_IDS[sensor_type]}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, config_entry.entry_id)},
-            name=f"ADSB Tracker ({coordinator.adsb_host})",
+            name=f"ADSB Tracker ({coordinator.source_label})",
             manufacturer="ADSB Aircraft Tracker",
             model="Aircraft Tracker",
             sw_version=INTEGRATION_VERSION,
-            configuration_url=coordinator.adsb_url,
+            configuration_url=coordinator.configuration_url,
         )
+
+    @property
+    def attribution(self) -> str | None:
+        """"Data from adsb.fi" while the aircraft list is theirs, else nothing."""
+        return self.coordinator.attribution
 
 
 class ADSBMilitaryAircraftSensor(ADSBBinarySensorBase):
@@ -118,6 +123,7 @@ class ADSBMilitaryAircraftSensor(ADSBBinarySensorBase):
         for i, aircraft in enumerate(military_aircraft[:3], 1):
             aircraft_info = {
                 "hex": aircraft.get("hex"),
+                "source": aircraft.get("source"),
                 "tail": aircraft.get("tail"),
                 "flight": aircraft.get("flight"),
                 "distance_mi": aircraft.get("distance_mi"),

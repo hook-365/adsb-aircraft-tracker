@@ -3,25 +3,49 @@
     "step": {
       "user": {
         "title": "ADSB Aircraft Tracker Setup",
+        "description": "Track the aircraft around your home in real time. First choose where the aircraft list comes from.\n\n**Local feeder:** your own dump1090, tar1090 or compatible feeder on your network.\n\n**adsb.fi:** no receiver needed. Data comes from [adsb.fi]({adsbfi_url}), for the area around your Home Assistant home location. Their open data is for personal, non-commercial use. It is polled at most every 10 seconds, and alerts for very close or low aircraft can be less precise than with a local receiver.\n\n**Local feeder, adsb.fi as fallback:** your feeder is used, and adsb.fi only while it is down.\n\n**Local feeder + adsb.fi (merged):** your feeder is polled as usual, and adsb.fi adds the aircraft beyond your receiver's reach. Those positions refresh on their own slower clock ({default_online_interval} seconds by default), so they can lag; the aircraft your receiver hears are unaffected. Data credited to [adsb.fi]({adsbfi_url}), personal, non-commercial use. If your feeder goes down, adsb.fi takes over as in the fallback mode.",
+        "data": {
+          "data_source": "Aircraft Data Source"
+        },
+        "data_description": {
+          "data_source": "You can switch between your feeder, the adsb.fi fallback and the merged mode later in the integration options."
+        }
+      },
+      "local": {
+        "title": "Local ADSB Feeder",
         "description": "Connect to your ADSB feeder to track aircraft in real-time. This integration works with dump1090, tar1090, and compatible feeders on your network.\n\n**Quick Setup:** Most users can simply enter their ADSB feeder's IP address and use the defaults.",
         "data": {
           "adsb_host": "ADSB Feeder IP Address",
           "adsb_port": "Port Number",
           "adsb_path": "Data Path (optional)",
           "update_interval": "Update Frequency (seconds)",
+          "online_interval": "adsb.fi Refresh (seconds)",
           "distance_limit": "Aircraft Range Filter"
         },
         "data_description": {
           "adsb_host": "IP address of your ADSB feeder (e.g., 192.168.1.100). Find this in your feeder's web interface or network settings.",
           "adsb_port": "Port number where your feeder serves aircraft data. Default is 8085 for tar1090. Check your feeder's configuration if unsure.",
           "adsb_path": "Leave blank to auto-detect. Standard locations are tried in order: /data/aircraft.json (tar1090/readsb), /tar1090/data/aircraft.json, /skyaware/data/aircraft.json, /dump1090-fa/data/aircraft.json, /dump1090/data/aircraft.json, /aircraft.json, then the root /. Enter a path only if your feeder or adapter serves aircraft JSON somewhere else.",
-          "update_interval": "How often to refresh aircraft data. Recommended: 10 seconds (range: 5-300). Lower values = more real-time data but higher system load.",
+          "update_interval": "How often to refresh aircraft data from your feeder. Recommended: 10 seconds (range: 5-300, or {min_interval}-300 with adsb.fi as fallback). Lower values = more real-time data but higher system load.",
+          "online_interval": "How often to fetch adsb.fi's aircraft list for merging. Recommended: {default_online_interval} seconds (range: {min_interval}-{max_online_interval}). Aircraft only adsb.fi sees are as old as this; your receiver's own aircraft are unaffected. Data from adsb.fi is for personal, non-commercial use.",
           "distance_limit": "Maximum distance to track aircraft, in {distance_unit}. Set to 0 for unlimited range (tracks all aircraft your feeder can see). Typical range: 50-200 miles or 80-320 km depending on your antenna setup. You can pick other units later in the integration options."
+        }
+      },
+      "online": {
+        "title": "adsb.fi Setup",
+        "description": "No receiver needed. Data comes from [adsb.fi]({adsbfi_url}), for the area around your Home Assistant home location. Their open data is for personal, non-commercial use. It is polled at most every 10 seconds, and alerts for very close or low aircraft can be less precise than with a local receiver.",
+        "data": {
+          "update_interval": "Update Frequency (seconds)",
+          "distance_limit": "Aircraft Range Filter"
+        },
+        "data_description": {
+          "update_interval": "How often to ask adsb.fi for aircraft. Recommended: 10 seconds (range: {min_interval}-300). adsb.fi may be polled at most every 10 seconds.",
+          "distance_limit": "Radius around your home to track, in {distance_unit}. Set to 0 for the default of 50 nautical miles (58 miles, 93 km); adsb.fi serves at most 250 nautical miles (288 miles, 463 km). You can pick other units later in the integration options."
         }
       },
       "summary": {
         "title": "Setup Complete!",
-        "description": "{summary_text}\n\nYour ADSB feeder connection has been validated successfully. You can now choose to configure notifications or finish the basic setup.",
+        "description": "{summary_text}\n\nYou can now choose to configure notifications or finish the basic setup.",
         "data": {
           "setup_choice": "Choose Your Next Step"
         }
@@ -54,32 +78,38 @@
       "cannot_connect": "Could not connect to ADSB source. Check that the IP address and port are correct and that your feeder is reachable from Home Assistant.",
       "invalid_host": "Connected to the host, but none of the data paths returned aircraft data (HTTP errors such as 404). If your feeder or adapter serves aircraft JSON at a non-standard path, enter it in the Data Path field.",
       "invalid_adsb_data": "Connected successfully, but the response doesn't contain ADSB aircraft data (expected JSON with an \"aircraft\" list). Ensure your feeder is dump1090/tar1090/readsb compatible, or set the Data Path to where it serves aircraft JSON.",
+      "interval_too_fast": "adsb.fi may be polled at most every 10 seconds. Enter 10 or more.",
       "unknown": "Unexpected error occurred."
     },
     "abort": {
-      "already_configured": "This ADSB source is already configured."
+      "already_configured": "This ADSB source is already configured.",
+      "adsbfi_already_configured": "adsb.fi is already set up. One entry is enough: it follows your Home Assistant home location."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "ADSB Aircraft Tracker Settings",
-        "description": "Fine-tune your aircraft tracking experience. Currently connected to: **{current_host}:{current_port}**\n\n💡 Tip: Changes apply immediately without restarting Home Assistant.",
+        "description": "Fine-tune your aircraft tracking experience. Currently connected to: **{current_source}**\n\n💡 Tip: Changes apply immediately without restarting Home Assistant.",
         "data": {
           "config_area": "Configuration Area"
         }
       },
       "basic_settings": {
         "title": "Basic Connection & Data Settings",
-        "description": "Configure how often data is updated and the tracking range for your ADSB feeder.\n\n💡 **Tip:** Lower update intervals provide more real-time data but use more system resources.",
+        "description": "Configure where the aircraft list comes from, how often it is updated and the tracking range.\n\n**adsb.fi:** Data comes from [adsb.fi]({adsbfi_url}), for the area around your Home Assistant home location. Their open data is for personal, non-commercial use. It is polled at most every 10 seconds, and alerts for very close or low aircraft can be less precise than with a local receiver.\n\n**Local feeder + adsb.fi (merged):** your feeder is polled as usual, and adsb.fi adds the aircraft beyond your receiver's reach. Those positions refresh on their own slower clock ({default_online_interval} seconds by default), so they can lag; the aircraft your receiver hears are unaffected. Data credited to [adsb.fi]({adsbfi_url}), personal, non-commercial use. If your feeder goes down, adsb.fi takes over as in the fallback mode.\n\nAn entry set up for adsb.fi only has no feeder address, so it can't switch to a local feeder here: add the integration again to use one.\n\n💡 **Tip:** Lower update intervals provide more real-time data but use more system resources.",
         "data": {
+          "data_source": "🛰️ Aircraft Data Source",
           "update_interval": "⏱️ Data Refresh Rate (seconds)",
+          "online_interval": "🌐 adsb.fi Refresh Rate (seconds)",
           "distance_limit": "📍 Aircraft Range Limit",
           "route_api_contact": "✉️ Route lookup contact (optional)",
           "aircraft_photos": "📷 Aircraft photos"
         },
         "data_description": {
-          "update_interval": "How frequently to refresh aircraft data, in seconds. Recommended: 10 seconds for balance of real-time data vs system performance. Range: 5-300 seconds.",
+          "data_source": "Local feeder: your own receiver. adsb.fi: no receiver needed (your feeder address is kept, unused). Local feeder, adsb.fi as fallback: your feeder, and adsb.fi only while it is down. Local feeder + adsb.fi (merged): your feeder, plus the aircraft only adsb.fi sees.",
+          "update_interval": "How frequently to refresh aircraft data, in seconds. Recommended: 10 seconds for balance of real-time data vs system performance. Range: 5-300 seconds, or {min_interval}-300 with adsb.fi alone or as fallback. In the merged mode this is your feeder's rate only.",
+          "online_interval": "Only used by the merged mode: how often adsb.fi's aircraft list is fetched and merged in. Recommended: {default_online_interval} seconds (range: {min_interval}-{max_online_interval}). Aircraft only adsb.fi sees can lag by this much; your receiver's own aircraft are unaffected.",
           "distance_limit": "Maximum tracking range, in {distance_unit}. Set to 0 for unlimited (all aircraft your feeder detects). Typical range: 50-200 miles or 80-320 km depending on your antenna setup.",
           "route_api_contact": "Email address or URL sent to adsb.im in the User-Agent of flight-route lookups. adsb.im is a one-person hobby service and asks callers to identify themselves. Leave empty to send only the project URL.",
           "aircraft_photos": "Show a photo of each nearby, military or notable aircraft from planespotters.net on the cards and in notifications. One small request per new airframe, cached for a day; photographer credit and a link to the photo page are included. The same contact is sent in the User-Agent."
@@ -224,9 +254,20 @@
           "reset_wording": "Tick an alert and press Submit to put its title and message back to the built-in wording."
         }
       }
+    },
+    "error": {
+      "interval_too_fast": "adsb.fi may be polled at most every 10 seconds. Enter 10 or more."
     }
   },
   "selector": {
+    "data_source": {
+      "options": {
+        "local": "Local feeder",
+        "adsbfi": "adsb.fi (no receiver needed)",
+        "local_fallback": "Local feeder, adsb.fi as fallback",
+        "local_merged": "Local feeder + adsb.fi (merged)"
+      }
+    },
     "units": {
       "options": {
         "auto": "Automatic (distance from Home Assistant, altitude in feet, speed in knots)",

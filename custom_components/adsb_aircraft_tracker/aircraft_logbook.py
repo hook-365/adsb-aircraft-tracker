@@ -299,9 +299,20 @@ class Logbook:
         return (self.day - self.start_day).days >= self.baseline_days
 
     def observe(
-        self, aircraft_list: list[dict[str, Any]], now: datetime
+        self,
+        aircraft_list: list[dict[str, Any]],
+        now: datetime,
+        *,
+        own_receiver: bool = True,
     ) -> list[NewType]:
-        """Log one poll. Returns the types to announce (new after the baseline)."""
+        """Log one poll. Returns the types to announce (new after the baseline).
+
+        The furthest record is the reach of the user's own receiver, so
+        only positions from it can set it: an aircraft whose
+        "position_source" is not "local" (adsb.fi, in the adsb.fi, fallback
+        and merged modes) is skipped for that record, and `own_receiver=False`
+        does the same for a whole poll. Everything else is logged the same.
+        """
         if not self.ready:
             return []
         today = now.date()
@@ -362,7 +373,11 @@ class Logbook:
                     confirmed, positions[hex_code] = self._confirm_position(
                         hex_code, ts, lat, lon
                     )
-                if confirmed:
+                if (
+                    confirmed
+                    and own_receiver
+                    and (aircraft.get("position_source") or "local") == "local"
+                ):
                     self._note_record("furthest", distance, ts, sighting, higher=True)
                 if airborne and distance <= OVERHEAD_RADIUS_MI:
                     self._note_record(

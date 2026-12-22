@@ -9,6 +9,7 @@
  *   custom:adsb-military-card           all-clear / military aircraft alert
  *   custom:adsb-stats-card              tracked count, closest, military, DB
  *   custom:adsb-logbook-card            what the receiver has seen (logbook on)
+ *   custom:adsb-radar-card              aircraft around home by bearing and distance
  *
  * Aircraft the integration has put in a category (military, or with the
  * notable-aircraft option on: air ambulance, police, government, firefighting,
@@ -107,6 +108,10 @@ const BASE_STYLE = `
   .credit { font-size: 0.75em; color: var(--secondary-text-color); }
   .credit a { color: inherit; text-decoration: none; }
   .credit a:hover { text-decoration: underline; }
+  /* "Data from adsb.fi", at the foot of a card; the negative margin takes up
+     the bottom padding of the block above it */
+  .credit.source { padding: 0 16px 10px; text-align: right; }
+  .stats + .source, .grid + .source, .state + .source { margin-top: -8px; }
   /* .row prefix: must outrank each card's own ".row ha-icon" size */
   ha-icon.cat, .row ha-icon.cat { --mdc-icon-size: 18px; flex: none; align-self: center; }
 `;
@@ -145,6 +150,26 @@ const photoCredit = (a) => a.photo_link
   ? `<div class="credit"><a href="${esc(a.photo_link)}" target="_blank" rel="noopener">Photo${a.photo_photographer ? ` © ${esc(a.photo_photographer)}` : ""} · planespotters.net</a></div>`
   : "";
 
+// adsb.fi asks for a credit with a link wherever its data is shown. The
+// live sensors carry Home Assistant's attribution attribute (and the
+// all-aircraft sensor data_source "adsbfi" or "merged") only while adsb.fi
+// data is in the aircraft list, so nothing is added on a local feeder.
+const ADSBFI_ATTRIBUTION = "Data from adsb.fi";
+const sourceCredit = (...states) => states.some((st) =>
+  ["adsbfi", "merged"].includes(st?.attributes?.data_source)
+  || st?.attributes?.attribution === ADSBFI_ATTRIBUTION)
+  ? `<div class="credit source"><a href="https://adsb.fi" target="_blank" rel="noopener">${ADSBFI_ATTRIBUTION}</a></div>`
+  : "";
+
+// Merged mode: true when the list holds both aircraft the user's receiver
+// hears and aircraft only adsb.fi sees. Only then are the latter marked, so
+// a list that is all local or all adsb.fi looks as it always did.
+const isMixed = (aircraft) => aircraft.some((a) => a?.source === "adsbfi")
+  && aircraft.some((a) => a?.source && a.source !== "adsbfi");
+const sourceTag = (a, mixed) => mixed && a.source === "adsbfi"
+  ? `<span class="sub" title="From adsb.fi; not heard by your receiver">adsb.fi</span>`
+  : "";
+
 /** Shared plumbing: config, entity discovery, change detection, more-info. */
 class AdsbBaseCard extends HTMLElement {
   // Roles whose state changes should re-render this card
@@ -152,6 +177,7 @@ class AdsbBaseCard extends HTMLElement {
   static defaultTitle = "Aircraft";
   static extraSchema = [];
   static extraLabels = {};
+  static extraHelpers = {};
   // Shown when none of the watched entities exist
   static missing = "No ADSB Aircraft Tracker entities found";
 
@@ -221,7 +247,7 @@ class AdsbBaseCard extends HTMLElement {
       ],
       computeLabel: (s) => ({ device_id: "Tracker", title: "Title", ...this.extraLabels })[s.name],
       computeHelper: (s) => (s.name === "device_id"
-        ? "Leave empty to use the first ADSB tracker found." : undefined),
+        ? "Leave empty to use the first ADSB tracker found." : this.extraHelpers[s.name]),
     };
   }
 
@@ -232,21 +258,11 @@ class AdsbBaseCard extends HTMLElement {
 
 /* ----- Nearest aircraft list ------------------------------------------ */
 
-class AdsbAircraftTrackerCard extends AdsbBaseCard {
-  static watch = ["top_aircraft", "all_aircraft", "military_aircraft"];
-  static extraSchema = [
-    { name: "count", default: 5, selector: { number: { min: 1, max: 5, mode: "slider" } } },
-    { name: "notable_first", default: true, selector: { boolean: {} } },
-    PHOTO_SCHEMA(PHOTO_THUMB_OPTIONS),
-  ];
-  static extraLabels = { count: "Aircraft to show", notable_first: "Military and notable aircraft first", photos: "Photos" };
-  static style = `
-    .summary { display: flex; gap: 10px; align-items: center; color: var(--secondary-text-color); font-size: 0.9em; }
-    .mil { display: inline-flex; align-items: center; gap: 4px; color: var(--error-color); font-weight: 600; }
-    .mil ha-icon { --mdc-icon-size: 18px; }
+// One aircraft as a row: photo or icon, who it is, route, and the figures.
+// Also the detail panel of the radar card.
+const ROW_STYLE = `
     .row { display: flex; gap: 12px; align-items: center; padding: 8px 16px; }
     .row:hover { background: var(--secondary-background-color); }
-    .row:last-child { padding-bottom: 14px; }
     .row ha-icon { flex: none; --mdc-icon-size: 22px; }
     .main { min-width: 0; flex: 1; }
     .line1 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -254,10 +270,53 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
     .sub { color: var(--secondary-text-color); font-size: 0.85em; }
     .line1 .route { margin-left: auto; font-size: 0.85em; }
     .line2 { color: var(--secondary-text-color); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+`;
+const aircraftRow = (a, entity, photos, mixed, showOperator = true) => {
+  const ident = identOf(a);
+  const sub = a.tail && a.tail !== "Unknown" && a.tail !== ident ? a.tail : "";
+  const alt = Number(a.altitude_ft) || 0;
+  const route = a.route_origin && a.route_destination
+    ? `<span class="route" title="${esc(a.route_origin_name)} → ${esc(a.route_destination_name)}">${esc(a.route_origin)} → ${esc(a.route_destination)}</span>`
+    : "";
+  const facts = [
+    // A military or notable aircraft can lead the list with no position yet
+    a.distance_display !== "Unknown" ? a.distance_display : null,
+    alt ? altitudeText(a, alt) : null,
+    a.speed_kts ? speedText(a) : null,
+  ].filter(Boolean).map(esc).join(" · ");
+  const desc = a.description && a.description !== "Unknown aircraft" ? a.description : "";
+  // The registered operator or owner, on its own line so the type keeps its room
+  const operator = showOperator && a.operator && a.operator !== "Unknown" ? a.operator : "";
+  return `
+        <div class="row" data-entity="${esc(entity)}">
+          ${photos ? thumbOrIcon(a) : `<ha-icon class="plane" icon="mdi:airplane"></ha-icon>`}
+          <div class="main">
+            <div class="line1"><span class="ident">${esc(ident)}</span>${categoryIcon(a)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}${sourceTag(a, mixed)}${route}</div>
+            <div class="line2">${facts}${desc ? ` · ${esc(desc)}` : ""}</div>
+            ${operator ? `<div class="line2 operator">${esc(operator)}</div>` : ""}
+          </div>
+        </div>`;
+};
+
+class AdsbAircraftTrackerCard extends AdsbBaseCard {
+  static watch = ["top_aircraft", "all_aircraft", "military_aircraft"];
+  static extraSchema = [
+    { name: "count", default: 5, selector: { number: { min: 1, max: 5, mode: "slider" } } },
+    { name: "notable_first", default: true, selector: { boolean: {} } },
+    { name: "operator", default: true, selector: { boolean: {} } },
+    PHOTO_SCHEMA(PHOTO_THUMB_OPTIONS),
+  ];
+  static extraLabels = { count: "Aircraft to show", notable_first: "Military and notable aircraft first", operator: "Show the operator", photos: "Photos" };
+  static style = `
+    .summary { display: flex; gap: 10px; align-items: center; color: var(--secondary-text-color); font-size: 0.9em; }
+    .mil { display: inline-flex; align-items: center; gap: 4px; color: var(--error-color); font-weight: 600; }
+    .mil ha-icon { --mdc-icon-size: 18px; }
+    ${ROW_STYLE}
+    .row:last-child { padding-bottom: 14px; }
   `;
 
   static getStubConfig(hass) {
-    return { ...super.getStubConfig(hass), count: 5, notable_first: true, photos: "thumbnail" };
+    return { ...super.getStubConfig(hass), count: 5, notable_first: true, operator: true, photos: "thumbnail" };
   }
 
   getCardSize() {
@@ -289,30 +348,10 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
     }
     const lead = new Set(flagged.map((a) => a.hex));
     const shown = [...flagged, ...nearest.filter((a) => !lead.has(a.hex))].slice(0, count);
-    const rows = [];
-    for (const a of shown) {
-      const ident = identOf(a);
-      const sub = a.tail && a.tail !== "Unknown" && a.tail !== ident ? a.tail : "";
-      const alt = Number(a.altitude_ft) || 0;
-      const route = a.route_origin && a.route_destination
-        ? `<span class="route" title="${esc(a.route_origin_name)} → ${esc(a.route_destination_name)}">${esc(a.route_origin)} → ${esc(a.route_destination)}</span>`
-        : "";
-      const facts = [
-        // A military or notable aircraft can lead the list with no position yet
-        a.distance_display !== "Unknown" ? a.distance_display : null,
-        alt ? altitudeText(a, alt) : null,
-        a.speed_kts ? speedText(a) : null,
-      ].filter(Boolean).map(esc).join(" · ");
-      const desc = a.description && a.description !== "Unknown aircraft" ? a.description : "";
-      rows.push(`
-        <div class="row" data-entity="${esc(this._ids.top_aircraft)}">
-          ${photos ? thumbOrIcon(a) : `<ha-icon class="plane" icon="mdi:airplane"></ha-icon>`}
-          <div class="main">
-            <div class="line1"><span class="ident">${esc(ident)}</span>${categoryIcon(a)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}${route}</div>
-            <div class="line2">${facts}${desc ? ` · ${esc(desc)}` : ""}</div>
-          </div>
-        </div>`);
-    }
+    const allAttrs = all?.attributes || {};
+    const mixed = isMixed([...nearest,
+      ...Object.keys(allAttrs).filter((k) => /^aircraft_\d+$/.test(k)).map((k) => allAttrs[k])]);
+    const rows = shown.map((a) => aircraftRow(a, this._ids.top_aircraft, photos, mixed, this._config.operator !== false));
     const total = all?.attributes?.total_aircraft;
     const milOn = this._state("military_aircraft")?.state === "on";
     return `
@@ -325,6 +364,7 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
           </div>
         </div>
         ${rows.length ? rows.join("") : `<div class="empty">No aircraft with a known position right now.</div>`}
+        ${sourceCredit(top, all)}
       </ha-card>`;
   }
 }
@@ -419,6 +459,7 @@ class AdsbClosestAircraftCard extends AdsbBaseCard {
           ${stat("Heading", heading !== null
             ? `<ha-icon icon="mdi:arrow-up" style="transform: rotate(${heading}deg)"></ha-icon>${compass(heading)}` : "?")}
         </div>
+        ${sourceCredit(st)}
       </ha-card>`;
   }
 }
@@ -454,6 +495,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
   renderBody(title) {
     const present = this._state("military_aircraft")?.state === "on";
     const details = this._state("military_details")?.attributes || {};
+    const credit = sourceCredit(this._state("military_details"), this._state("military_aircraft"));
     const total = details.total_aircraft;
     if (!present) {
       return `
@@ -465,6 +507,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
               <div class="muted">${total !== undefined ? `None among ${esc(total)} tracked aircraft` : "None detected"}</div>
             </div>
           </div>
+          ${credit}
         </ha-card>`;
     }
     const photos = photoMode(this._config, "thumbnail") === "thumbnail";
@@ -488,6 +531,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
           </div>
         </div>
         ${rows.join("")}
+        ${credit}
       </ha-card>`;
   }
 }
@@ -503,11 +547,13 @@ class AdsbStatsCard extends AdsbBaseCard {
     .num { font-size: 1.5em; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .label { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--secondary-text-color); }
     .warn { color: var(--error-color); }
-    .ok { color: var(--success-color, #4caf50); }
+    /* An odd tile at the end takes the whole row */
+    .tile:last-child:nth-child(odd) { grid-column: span 2; }
   `;
 
   renderBody(title) {
     const all = this._state("all_aircraft")?.attributes || {};
+    const credit = sourceCredit(this._state("all_aircraft"), this._state("closest_aircraft"));
     const mil = this._state("military_details")?.attributes || {};
     const db = this._state("military_database_status")?.attributes || {};
     const closest = this._state("closest_aircraft")?.attributes || {};
@@ -519,6 +565,9 @@ class AdsbStatsCard extends AdsbBaseCard {
     const notable = this._state("notable_aircraft");
     const notableCount = Number(notable?.state) || 0;
     const notableDb = notable?.attributes || {};
+    // A database tile only shows when that database failed to load: a
+    // healthy one is not news. (No state yet counts as healthy.)
+    const dbLoaded = (attrs) => attrs.database_loaded !== false;
     const tile = (entity, num, label, cls = "") =>
       `<div class="tile" data-entity="${esc(entity || "")}"><div class="num ${cls}">${num}</div><div class="label">${label}</div></div>`;
     return `
@@ -528,14 +577,11 @@ class AdsbStatsCard extends AdsbBaseCard {
           ${tile(this._ids.all_aircraft, esc(all.total_aircraft ?? "?"), "Tracked")}
           ${tile(this._ids.closest_aircraft, esc(closest.distance_display || "—"), "Closest")}
           ${tile(this._ids.military_details, esc(milCount), "Military", milCount ? "warn" : "")}
-          ${tile(this._ids.military_database_status,
-            db.database_loaded ? `<span class="ok">✓</span> ${esc(Number(db.database_size || 0).toLocaleString())}` : `<span class="warn">✗</span>`,
-            "Military DB")}
+          ${dbLoaded(db) ? "" : tile(this._ids.military_database_status, `<span class="warn">✗</span>`, "Military DB")}
           ${notable ? tile(this._ids.notable_aircraft, esc(notableCount), "Notable", notableCount ? "warn" : "") : ""}
-          ${notable ? tile(this._ids.notable_aircraft,
-            notableDb.database_loaded ? `<span class="ok">✓</span> ${esc(Number(notableDb.database_size || 0).toLocaleString())}` : `<span class="warn">✗</span>`,
-            "Notable DB") : ""}
+          ${notable && !dbLoaded(notableDb) ? tile(this._ids.notable_aircraft, `<span class="warn">✗</span>`, "Notable DB") : ""}
         </div>
+        ${credit}
       </ha-card>`;
   }
 }
@@ -716,6 +762,547 @@ class AdsbLogbookCard extends AdsbBaseCard {
   }
 }
 
+/* ----- Polar "radar" ---------------------------------------------------- */
+
+// Label of the display unit of distance -> units per statute mile. All the
+// geometry is in statute miles (as distance_mi is); only labels use the unit.
+const DISTANCE_FACTORS = { mi: 1, km: 1.60934, nm: 1 / 1.15078 };
+const EARTH_RADIUS_MI = 3958.8;
+const toRad = (deg) => (deg * Math.PI) / 180;
+const isNum = (value) => typeof value === "number" && Number.isFinite(value);
+
+// Great-circle distance (statute miles) and initial bearing (degrees from
+// north, 0 to 360) from one point to another
+const distanceBearing = (lat1, lon1, lat2, lon2) => {
+  const p1 = toRad(lat1), p2 = toRad(lat2), dl = toRad(lon2 - lon1);
+  const h = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  const dist = 2 * EARTH_RADIUS_MI * Math.asin(Math.min(1, Math.sqrt(h)));
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return [dist, ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360];
+};
+
+// Distance and bearing -> x, y from the centre of the scope; north is up
+const polarXY = (dist, bearing, range, radius) => {
+  const r = range > 0 ? (dist / range) * radius : 0;
+  const t = toRad(bearing);
+  return [r * Math.sin(t), -r * Math.cos(t)];
+};
+
+// The first round number at or above a distance, for the automatic range
+const RADAR_MIN_RANGE = 10;
+const niceRange = (value) => {
+  const wanted = Math.max(isNum(value) ? value : 0, RADAR_MIN_RANGE);
+  const base = 10 ** Math.floor(Math.log10(wanted));
+  for (const m of [1, 1.5, 2, 3, 4, 5, 6, 8, 10]) {
+    if (m * base >= wanted - 1e-9) return m * base;
+  }
+  return 10 * base;
+};
+
+// Range rings: a round step that gives three or four circles, the outer one
+// being the range itself. ringDistances(50) is [20, 40, 50].
+const ringStep = (range) => {
+  const base = 10 ** Math.floor(Math.log10(range / 4));
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    if (range / (m * base) <= 4 + 1e-9) return m * base;
+  }
+  return 10 * base;
+};
+const ringDistances = (range) => {
+  if (!(range > 0)) return [];
+  const step = ringStep(range);
+  const rings = [];
+  // A ring too close to the edge would run into it
+  for (let k = 1; k * step < range - step * 0.3; k++) rings.push(k * step);
+  rings.push(range);
+  return rings;
+};
+const shortNumber = (value) => String(Math.round(value * 10) / 10);
+
+// Each aircraft's last positions, kept in memory only: [time (s), lat, lon].
+// Aircraft that left the list are forgotten.
+const TRAIL_MAX_POINTS = 40;
+const TRAIL_MAX_AGE = 600;
+const updateTrails = (trails, aircraft, now, maxPoints = TRAIL_MAX_POINTS, maxAge = TRAIL_MAX_AGE) => {
+  const seen = new Set();
+  for (const p of aircraft) {
+    seen.add(p.hex);
+    let points = trails.get(p.hex);
+    if (!points) trails.set(p.hex, (points = []));
+    const last = points[points.length - 1];
+    if (!last || last[1] !== p.lat || last[2] !== p.lon) points.push([now, p.lat, p.lon]);
+    // The newest point always stays, however long the aircraft has stood still
+    while (points.length > 1 && (points.length > maxPoints || now - points[0][0] > maxAge)) points.shift();
+  }
+  for (const hex of [...trails.keys()]) {
+    if (!seen.has(hex)) trails.delete(hex);
+  }
+  return trails;
+};
+
+// Airport outlines, from OurAirports (public domain), built by
+// scripts/update-airports.sh and served by Home Assistant itself. Fetched
+// once per page, by the first radar card that shows them; a failed fetch
+// just means no outlines.
+// Each: [ident, iata, name, lat, lon, size (2 large, 1 medium, 0 other),
+//        [[lat1, lon1, lat2, lon2] per runway]]
+const AIRPORTS_URL = `/${DOMAIN}/airports.json`;
+let airportsPromise;
+// The "?v=..." this file was loaded with, so the outlines are refreshed with it
+const cardVersionQuery = () => {
+  try {
+    const entry = performance.getEntriesByType("resource")
+      .find((e) => e.name.includes("/adsb-aircraft-tracker-card.js"));
+    return entry ? new URL(entry.name).search : "";
+  } catch (_err) {
+    return "";
+  }
+};
+const loadAirports = () => {
+  airportsPromise ??= fetch(`${AIRPORTS_URL}${cardVersionQuery()}`)
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => (Array.isArray(data?.airports) ? data.airports : null))
+    .catch(() => null);
+  return airportsPromise;
+};
+
+// The airports within range of home, with everything as distance and
+// bearing from home, nearest first
+const nearbyAirports = (airports, lat, lon, rangeMi) => {
+  const band = rangeMi / 69 + 0.2; // degrees of latitude
+  const near = [];
+  for (const [ident, iata, name, alat, alon, size, runways] of airports) {
+    if (Math.abs(alat - lat) > band) continue;
+    const [dist, bearing] = distanceBearing(lat, lon, alat, alon);
+    if (dist > rangeMi) continue;
+    near.push({
+      ident, iata, name, size, dist, bearing,
+      runways: (runways || []).map((r) => [
+        ...distanceBearing(lat, lon, r[0], r[1]), ...distanceBearing(lat, lon, r[2], r[3])]),
+    });
+  }
+  return near.sort((a, b) => a.dist - b.dist);
+};
+
+// The smallest airport `size` shown when there are this many in range. An
+// airport is only drawn with its label, so there are no anonymous marks.
+const airportMinSize = (count) => (count <= 12 ? 0 : count <= 30 ? 1 : 2);
+
+// The range never goes beyond 150 statute miles; these are the three zoom
+// steps (near, mid, the most) in each display unit
+const ZOOM_STEPS = { mi: [15, 50, 150], km: [25, 80, 240], nm: [15, 50, 130] };
+// Range in the display unit: the zoom step picked on the card, else the
+// card's own `range`, else the distance limit, else `auto` (far enough for
+// the furthest aircraft)
+const radarRange = (unit, zoom, configured, limitMi, auto) => {
+  const steps = ZOOM_STEPS[unit] || ZOOM_STEPS.mi;
+  const factor = DISTANCE_FACTORS[unit] || 1;
+  const wanted = steps[zoom]
+    || (configured > 0 ? configured : limitMi > 0 ? Math.round(limitMi * factor * 10) / 10 : auto);
+  return Math.min(wanted > 0 ? wanted : steps[2], steps[2]);
+};
+
+const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+// Where an aircraft's two-line label goes. Every place keeps a few pixels
+// clear of the aircraft itself: right of it, left, under, over, then the
+// four corners. null when every place is taken or off the scope.
+const LABEL_HEIGHT = 24;
+const placeLabel = (x, y, width, half, taken, force = false) => {
+  const places = [
+    ["start", x + 13, y - 11], ["end", x - 13, y - 11],
+    ["middle", x, y + 11], ["middle", x, y - 11 - LABEL_HEIGHT],
+    ["start", x + 11, y + 5], ["end", x - 11, y + 5],
+    ["start", x + 11, y - 5 - LABEL_HEIGHT], ["end", x - 11, y - 5 - LABEL_HEIGHT],
+  ].map(([anchor, tx, top]) => {
+    const x1 = anchor === "start" ? tx : anchor === "end" ? tx - width : tx - width / 2;
+    return { anchor, x: tx, y: top + 10, box: [x1, top, x1 + width, top + LABEL_HEIGHT] };
+  });
+  const inside = places.filter(({ box }) =>
+    box[0] >= -half && box[2] <= half && box[1] >= -half && box[3] <= half);
+  return inside.find(({ box }) => !taken.some((other) => overlaps(box, other)))
+    || (force ? inside[0] || places[0] : null);
+};
+
+class AdsbRadarCard extends AdsbBaseCard {
+  static watch = ["all_aircraft"];
+  static defaultTitle = "Radar";
+  static extraSchema = [
+    { name: "range", selector: { number: { min: 0, max: 500, step: 1, mode: "box" } } },
+    { name: "labels", default: 6, selector: { number: { min: 0, max: 20, mode: "slider" } } },
+    { name: "trails", default: true, selector: { boolean: {} } },
+    { name: "airports", default: true, selector: { boolean: {} } },
+    PHOTO_SCHEMA(PHOTO_THUMB_OPTIONS),
+  ];
+  static extraLabels = {
+    range: "Range", labels: "Aircraft to label", trails: "Trails",
+    airports: "Airports and runways", photos: "Photos",
+  };
+  static extraHelpers = {
+    range: "In your distance unit, 150 miles at most. Empty or 0: your distance limit, or far enough for the furthest aircraft.",
+    labels: "The nearest aircraft get their callsign and altitude next to them.",
+  };
+  static style = `
+    ${ROW_STYLE}
+    /* Measured by the ResizeObserver, so it must be a box of the column's width */
+    :host { display: block; }
+    .summary { color: var(--secondary-text-color); font-size: 0.9em; }
+    .scope { display: block; margin: 0 auto; -webkit-tap-highlight-color: transparent; user-select: none; }
+    .disc { fill: var(--secondary-background-color); fill-opacity: 0.35; stroke: none; }
+    .ring, .axis { fill: none; stroke: var(--divider-color); stroke-width: 1; }
+    .axis { stroke-opacity: 0.6; }
+    .ringlabel, .cardinal, .beyond { fill: var(--secondary-text-color); font-size: 9.5px; }
+    /* The range, top right: tap to zoom */
+    .zoom { cursor: pointer; outline: none; }
+    .zoom .hit { fill: transparent; }
+    .zoom .pill { fill: none; stroke: var(--divider-color); stroke-width: 1; }
+    .zoom text { fill: var(--secondary-text-color); font-size: 10.5px; text-anchor: middle; dominant-baseline: central; }
+    .zoom.manual .pill { stroke: var(--secondary-text-color); }
+    .zoom.manual text { fill: var(--primary-text-color); }
+    .zoom:focus-visible .pill { stroke: var(--primary-color); stroke-width: 1.5; }
+    .cardinal { font-size: 10.5px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
+    .home { fill: var(--primary-text-color); stroke: var(--card-background-color, #fff); stroke-width: 1.5; }
+    .apt { fill: none; stroke: var(--secondary-text-color); stroke-opacity: 0.6; stroke-width: 1; }
+    .apt line { stroke-width: 1.8; stroke-linecap: round; }
+    .aptlabel { fill: var(--secondary-text-color); fill-opacity: 0.75; font-size: 9px; }
+    .ac { color: var(--primary-color); cursor: pointer; outline: none; }
+    .ac .hit { fill: transparent; stroke: none; }
+    .ac .shape { fill: currentColor; stroke: var(--card-background-color, #fff); stroke-width: 0.8; stroke-linejoin: round; }
+    .ac.hollow .shape { fill: var(--card-background-color, #fff); stroke: currentColor; stroke-width: 1.4; }
+    .ac.sel .hit, .ac:focus-visible .hit { stroke: currentColor; stroke-width: 1.5; }
+    .trail { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+    .lbl { font-size: 11px; font-weight: 600; fill: var(--primary-text-color); pointer-events: none;
+      paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; stroke-linejoin: round; }
+    .lbl .alt { font-size: 9.5px; font-weight: 400; fill: var(--secondary-text-color); }
+    .detail { border-top: 1px solid var(--divider-color); }
+    .detail .credit { padding: 0 16px 8px; }
+    .scope + .empty { padding-top: 4px; text-align: center; }
+  `;
+
+  static getStubConfig(hass) {
+    return { ...super.getStubConfig(hass), labels: 6, trails: true, airports: true, photos: "thumbnail" };
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  connectedCallback() {
+    if (this._resize || typeof ResizeObserver === "undefined") return;
+    // The scope is drawn in real pixels, so text stays readable at any width
+    this._resize = new ResizeObserver((entries) => {
+      const width = Math.round(entries[0].contentRect.width);
+      if (!width || Math.abs(width - (this._width || 0)) < 2) return;
+      this._width = width;
+      if (this._hass && this._config) this._render();
+    });
+    this._resize.observe(this);
+  }
+
+  disconnectedCallback() {
+    this._resize?.disconnect();
+    this._resize = undefined;
+  }
+
+  _render() {
+    // Keyboard users keep their place when the list updates
+    const focused = this.shadowRoot?.activeElement?.dataset?.hex;
+    const zoomFocused = this.shadowRoot?.activeElement?.classList?.contains("zoom");
+    super._render();
+    const svg = this.shadowRoot.querySelector("svg.scope");
+    if (!svg) return;
+    const select = (hex) => {
+      if (hex === this._selected) return;
+      this._selected = hex;
+      this._focusHex = hex;
+      this._render();
+    };
+    // near, mid, the most, then back to the automatic (or configured) range
+    const zoom = () => {
+      this._zoom = this._zoom === undefined ? 0 : this._zoom >= 2 ? undefined : this._zoom + 1;
+      this._render();
+    };
+    svg.addEventListener("click", (ev) => {
+      if (ev.target.closest?.(".zoom")) {
+        zoom();
+        return;
+      }
+      select(ev.target.closest?.(".ac")?.dataset.hex);
+    });
+    svg.addEventListener("keydown", (ev) => {
+      const hex = ev.target.closest?.(".ac")?.dataset.hex;
+      if (ev.target.closest?.(".zoom")) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          zoom();
+        }
+      } else if (ev.key === "Escape") {
+        select(undefined);
+      } else if (hex && (ev.key === "Enter" || ev.key === " ")) {
+        ev.preventDefault();
+        select(hex);
+      }
+    });
+    const refocus = this._focusHex || focused;
+    this._focusHex = undefined;
+    if (zoomFocused) {
+      svg.querySelector(".zoom")?.focus();
+    } else if (refocus) {
+      [...svg.querySelectorAll(".ac")].find((el) => el.dataset.hex === refocus)?.focus();
+    }
+  }
+
+  // Aircraft with a position, as distance and bearing from home, nearest first
+  _plotted(attrs, lat, lon) {
+    const plotted = [];
+    for (const key of Object.keys(attrs)) {
+      if (!/^aircraft_\d+$/.test(key)) continue;
+      const a = attrs[key];
+      if (!a || !a.hex || !isNum(a.latitude) || !isNum(a.longitude)) continue;
+      const [dist, bearing] = distanceBearing(lat, lon, a.latitude, a.longitude);
+      plotted.push({ a, hex: a.hex, lat: a.latitude, lon: a.longitude, dist, bearing });
+    }
+    return plotted.sort((p, q) => p.dist - q.dist);
+  }
+
+  // Range in the display unit (see radarRange). The automatic one only
+  // shrinks with some room to spare, so one aircraft at the edge doesn't
+  // make the scale jump about; aircraft beyond the most the card shows
+  // don't count.
+  _range(attrs, plotted, unit, factor) {
+    const most = (ZOOM_STEPS[unit] || ZOOM_STEPS.mi)[2];
+    const furthest = Math.max(0, ...plotted.map((p) => p.dist * factor).filter((d) => d <= most));
+    const wanted = Math.min(niceRange(furthest), most);
+    if (!this._autoRange || wanted > this._autoRange || niceRange(furthest * 1.3) < this._autoRange) {
+      this._autoRange = wanted;
+    }
+    return radarRange(unit, this._zoom, Number(this._config.range), attrs.distance_limit_mi, this._autoRange);
+  }
+
+  // Airports and runways. `labelBoxes` is where text already is (aircraft
+  // labels, ring labels, N/E/S/W): an airport there is left out. Its own
+  // label also keeps off the aircraft (`glyphBoxes`), and an airport whose
+  // label finds no room is not drawn at all.
+  _airportLayer(lat, lon, rangeMi, radius, labelBoxes, glyphBoxes) {
+    if (this._config.airports === false) return "";
+    if (!this._airportsAsked) {
+      this._airportsAsked = true;
+      loadAirports().then((airports) => {
+        if (!airports) return;
+        this._airports = airports;
+        if (this._hass && this._config) this._render();
+      });
+    }
+    if (!this._airports) return "";
+    const key = `${lat}|${lon}|${rangeMi}`;
+    if (this._nearKey !== key) {
+      this._nearKey = key;
+      // The larger airports get the room first, then the nearer ones
+      this._near = nearbyAirports(this._airports, lat, lon, rangeMi)
+        .sort((a, b) => b.size - a.size || a.dist - b.dist);
+    }
+    const minSize = airportMinSize(this._near.length);
+    const placed = [];
+    const marks = [];
+    const labels = [];
+    const blocked = (box, ...lists) => lists.some((list) => list.some((other) => overlaps(box, other)));
+    for (const apt of this._near) {
+      if (apt.size < minSize) continue;
+      const [x, y] = polarXY(apt.dist, apt.bearing, rangeMi, radius);
+      const lines = apt.runways.map((r) => [
+        ...polarXY(r[0], r[1], rangeMi, radius), ...polarXY(r[2], r[3], rangeMi, radius)]);
+      const longest = Math.max(0, ...lines.map((l) => Math.hypot(l[2] - l[0], l[3] - l[1])));
+      // Runways at their true place and length once that is a few pixels
+      const drawn = longest >= 5;
+      const xs = drawn ? lines.flatMap((l) => [l[0], l[2]]) : [x];
+      const ys = drawn ? lines.flatMap((l) => [l[1], l[3]]) : [y];
+      const mark = [Math.min(...xs) - 4, Math.min(...ys) - 4, Math.max(...xs) + 4, Math.max(...ys) + 4];
+      if (blocked(mark, labelBoxes, placed)) continue;
+      const code = apt.iata || apt.ident;
+      const width = code.length * 5.8 + 2;
+      const box = [[mark[2], y + 1], [mark[0] - width, y + 1], [mark[2], y - 12], [mark[0] - width, y - 12]]
+        .map(([bx, by]) => [bx, by, bx + width, by + 11])
+        .find((b) => Math.max(Math.hypot(b[0], b[1]), Math.hypot(b[2], b[1]), Math.hypot(b[0], b[3]), Math.hypot(b[2], b[3])) <= radius - 2
+          && !blocked(b, labelBoxes, glyphBoxes, placed));
+      if (!box) continue;
+      placed.push(mark, box);
+      const shape = drawn
+        ? lines.map((l) => `<line x1="${l[0].toFixed(1)}" y1="${l[1].toFixed(1)}" x2="${l[2].toFixed(1)}" y2="${l[3].toFixed(1)}"/>`).join("")
+        : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${apt.size ? 2.5 : 1.8}"/>`;
+      marks.push(`<g><title>${esc(apt.name)} (${esc(code)})</title>${shape}</g>`);
+      labels.push(`<text class="aptlabel" x="${(box[0] + 1).toFixed(1)}" y="${(box[1] + 9).toFixed(1)}">${esc(code)}</text>`);
+    }
+    return `<g class="apt" clip-path="url(#scope-clip)">${marks.join("")}</g>${labels.join("")}`;
+  }
+
+  renderBody(title) {
+    const st = this._state("all_aircraft");
+    const attrs = st?.attributes || {};
+    const lat = this._hass.config?.latitude;
+    const lon = this._hass.config?.longitude;
+    if (!isNum(lat) || !isNum(lon)) {
+      return `<ha-card header="${esc(title)}"><div class="empty">Home Assistant has no home location to draw around.</div></ha-card>`;
+    }
+    const plotted = this._plotted(attrs, lat, lon);
+    // The unit the integration shows distances in
+    const unit = attrs.distance_unit
+      || (plotted.map((p) => /([a-z]+)\s*$/i.exec(p.a.distance_display || "")?.[1]).find((u) => DISTANCE_FACTORS[u]))
+      || "mi";
+    const factor = DISTANCE_FACTORS[unit] || 1;
+    const range = this._range(attrs, plotted, unit, factor);
+    const rangeMi = range / factor;
+    const size = Math.max(200, Math.min(this._width || 400, 520));
+    const half = size / 2;
+    const radius = half - 16;
+    const mixed = isMixed(plotted.map((p) => p.a));
+    const inRange = plotted.filter((p) => p.dist <= rangeMi);
+    for (const p of inRange) [p.x, p.y] = polarXY(p.dist, p.bearing, rangeMi, radius);
+    if (this._selected && !inRange.some((p) => p.hex === this._selected)) this._selected = undefined;
+
+    // Trails: one more point per update of the sensor
+    this._trails ??= new Map();
+    if (this._config.trails === false) {
+      this._trails.clear();
+    } else if (st && st.last_updated !== this._trailStamp) {
+      this._trailStamp = st.last_updated;
+      updateTrails(this._trails, plotted, Date.now() / 1000);
+    }
+
+    const colorOf = (a) => CATEGORIES[a.alert_category]?.[2];
+    const style = (a) => (colorOf(a) ? ` style="color: ${colorOf(a)}"` : "");
+
+    // Grid. The inner rings carry their distance; the range itself is the
+    // button in the corner.
+    const rings = ringDistances(range);
+    const inner = rings.slice(0, -1);
+    const cardinals = [["N", 0, -1], ["E", 1, 0], ["S", 0, 1], ["W", -1, 0]];
+    const grid = [
+      `<circle class="disc" r="${radius}"/>`,
+      `<path class="axis" d="M0,${-radius}V${radius}M${-radius},0H${radius}"/>`,
+      ...rings.map((d) => `<circle class="ring" r="${((d / range) * radius).toFixed(1)}"/>`),
+      ...cardinals.map(([name, dx, dy]) =>
+        `<text class="cardinal" x="${dx * (radius + 8)}" y="${dy * (radius + 8)}">${name}</text>`),
+    ].join("");
+    const ringLabels = inner.map((d) =>
+      `<text class="ringlabel" x="4" y="${(-(d / range) * radius + 11).toFixed(1)}">${esc(shortNumber(d))}</text>`).join("");
+    const rangeText = `${shortNumber(range)} ${unit}`;
+    const pillWidth = rangeText.length * 6 + 14;
+    const manual = this._zoom !== undefined;
+    const zoomLabel = `Range ${rangeText}${manual ? "" : ", automatic"}. Change zoom`;
+    const zoomButton = `<g class="zoom${manual ? " manual" : ""}" role="button" tabindex="0" aria-label="${esc(zoomLabel)}"><title>${esc(zoomLabel)}</title>`
+      + `<rect class="hit" x="${half - Math.max(pillWidth + 12, 56)}" y="${-half}" width="${Math.max(pillWidth + 12, 56)}" height="36"/>`
+      + `<rect class="pill" x="${half - 14 - pillWidth}" y="${-half + 4}" width="${pillWidth}" height="20" rx="10"/>`
+      + `<text x="${half - 14 - pillWidth / 2}" y="${-half + 14.5}">${esc(rangeText)}</text></g>`;
+    const beyond = plotted.length - inRange.length;
+
+    // Where text and aircraft already are. Aircraft labels go first, for
+    // the nearest ones and the selected one; airports take what is left.
+    const glyphBoxes = [
+      ...inRange.map((p) => [p.x - 9, p.y - 9, p.x + 9, p.y + 9]),
+      [-6, -6, 6, 6], // home
+    ];
+    const labelBoxes = [
+      // The ring labels, just right of the north axis
+      ...inner.map((d) => {
+        const y = -(d / range) * radius;
+        return [0, y + 1, 8 + shortNumber(d).length * 5.6, y + 14];
+      }),
+      ...cardinals.map(([, dx, dy]) => [dx * (radius + 8) - 8, dy * (radius + 8) - 8, dx * (radius + 8) + 8, dy * (radius + 8) + 8]),
+      [half - 16 - pillWidth, -half, half, -half + 26],
+      ...(beyond > 0 ? [[-half, half - 18, -half + 120, half]] : []),
+    ];
+    const labelCount = Math.max(0, Math.min(Number(this._config.labels ?? 6) || 0, 20));
+    const wanted = inRange.slice(0, labelCount);
+    const selected = inRange.find((p) => p.hex === this._selected);
+    if (selected && !wanted.includes(selected)) wanted.unshift(selected);
+    const labels = [];
+    for (const p of wanted) {
+      const ident = identOf(p.a);
+      const alt = Number(p.a.altitude_ft) || 0;
+      const altText = alt ? altitudeText(p.a, alt) : "";
+      const width = Math.max(ident.length * 7, altText.length * 5.4) + 4;
+      const place = placeLabel(p.x, p.y, width, half, [...glyphBoxes, ...labelBoxes], p === selected);
+      if (!place) continue;
+      labelBoxes.push(place.box);
+      labels.push(`<text class="lbl" text-anchor="${place.anchor}" x="${place.x.toFixed(1)}" y="${place.y.toFixed(1)}">${esc(ident)}${altText
+        ? `<tspan class="alt" x="${place.x.toFixed(1)}" dy="11">${esc(altText)}</tspan>` : ""}</text>`);
+    }
+
+    const airports = this._airportLayer(lat, lon, rangeMi, radius, labelBoxes, glyphBoxes);
+
+    // Trails: older parts fainter
+    const trails = [];
+    if (this._config.trails !== false) {
+      for (const p of inRange) {
+        const points = this._trails.get(p.hex);
+        if (!points || points.length < 2) continue;
+        const xy = points.map(([, plat, plon]) => {
+          const [d, b] = distanceBearing(lat, lon, plat, plon);
+          return polarXY(d, b, rangeMi, radius).map((v) => v.toFixed(1)).join(",");
+        });
+        // Up to three parts, the newest the strongest
+        const third = Math.ceil((xy.length - 1) / 3);
+        const count = Math.ceil((xy.length - 1) / third);
+        const parts = [];
+        for (let c = 0; c < count; c++) {
+          parts.push(`<polyline class="trail" stroke-opacity="${[0.15, 0.3, 0.5][3 - count + c]}" points="${xy.slice(c * third, (c + 1) * third + 1).join(" ")}"/>`);
+        }
+        trails.push(`<g${style(p.a) || ` style="color: var(--primary-color)"`}>${parts.join("")}</g>`);
+      }
+    }
+
+    // Aircraft, furthest first so the nearest are on top
+    const glyphs = [];
+    for (let i = inRange.length - 1; i >= 0; i--) {
+      const p = inRange[i];
+      const a = p.a;
+      const ident = identOf(a);
+      const alt = Number(a.altitude_ft) || 0;
+      const about = [ident,
+        CATEGORIES[a.alert_category]?.[1],
+        a.distance_display && a.distance_display !== "Unknown" ? `${a.distance_display} ${compass(p.bearing)}` : compass(p.bearing),
+        alt ? altitudeText(a, alt) : null,
+        mixed && a.source === "adsbfi" ? "from adsb.fi" : null].filter(Boolean).join(", ");
+      const cls = ["ac", mixed && a.source === "adsbfi" ? "hollow" : "", p.hex === this._selected ? "sel" : ""].filter(Boolean).join(" ");
+      const shape = isNum(a.heading)
+        ? `<path class="shape" transform="rotate(${(((a.heading % 360) + 360) % 360).toFixed(0)})" d="M0,-7L5,5.5L0,2.5L-5,5.5Z"/>`
+        : `<circle class="shape" r="3.5"/>`;
+      glyphs.push(`<g class="${cls}" data-hex="${esc(p.hex)}" tabindex="0" role="button" aria-label="${esc(about)}" aria-pressed="${p.hex === this._selected}" transform="translate(${p.x.toFixed(1)},${p.y.toFixed(1)})"${style(a)}><title>${esc(about)}</title><circle class="hit" r="11"/>${shape}</g>`);
+    }
+
+    const photos = photoMode(this._config, "thumbnail") === "thumbnail";
+    const detail = selected ? `
+        <div class="detail">
+          ${aircraftRow(selected.a, this._ids.all_aircraft, photos, mixed)}
+          ${photos && selected.a.photo_thumbnail ? photoCredit(selected.a) : ""}
+        </div>` : "";
+    const total = attrs.total_aircraft;
+    return `
+      <ha-card>
+        <div class="header">
+          <div class="title">${esc(title)}</div>
+          <div class="summary">${total !== undefined ? `${esc(total)} tracked` : ""}</div>
+        </div>
+        <svg class="scope" width="${size}" height="${size}" viewBox="${-half} ${-half} ${size} ${size}" role="group" aria-label="${esc(`Aircraft around home, out to ${rangeText}`)}">
+          <defs><clipPath id="scope-clip"><circle r="${radius}"/></clipPath></defs>
+          ${grid}
+          ${airports}
+          ${ringLabels}
+          <g clip-path="url(#scope-clip)">${trails.join("")}</g>
+          <circle class="home" r="3.5"><title>Home</title></circle>
+          ${glyphs.join("")}
+          ${labels.join("")}
+          ${zoomButton}
+          ${beyond > 0 ? `<text class="beyond" x="${-half + 6}" y="${half - 6}">+${beyond} beyond ${esc(rangeText)}</text>` : ""}
+        </svg>
+        ${inRange.length ? "" : `<div class="empty">No aircraft with a known position right now.</div>`}
+        ${detail}
+        ${sourceCredit(st)}
+      </ha-card>`;
+  }
+}
+
 /* ----- Registration ----------------------------------------------------- */
 
 const CARDS = [
@@ -729,6 +1316,8 @@ const CARDS = [
     "Tracked aircraft, closest distance, military count and database health."],
   ["adsb-logbook-card", AdsbLogbookCard, "ADSB Logbook",
     "What your receiver has seen: unique aircraft today by the hour, most common and newest types, and your records. Needs the logbook turned on."],
+  ["adsb-radar-card", AdsbRadarCard, "ADSB Radar",
+    "Aircraft around your home by bearing and distance, with range rings, trails and nearby airports. Tap one for details."],
 ];
 
 const registerCards = () => {

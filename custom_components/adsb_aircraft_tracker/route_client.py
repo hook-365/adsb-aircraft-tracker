@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,6 +12,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from .geo import angle_between, distance_and_bearing
+from .http_agent import PROJECT_URL, build_user_agent  # noqa: F401 - re-exported
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,19 +25,9 @@ ROUTE_API_TIMEOUT = 5
 # 403 since 2026-10) and asks for a unique agent with a contact, batched
 # requests over http, and polite retry behaviour (hook-365/adsb-aircraft-tracker#7).
 # Identify ourselves on every call.
-# "<name>/<version> (+<repo>; <operator contact>)". The contact is the
-# operator's (options → "Route lookup contact"), never a hardcoded address:
-# every install must identify as its own operator.
-ROUTE_API_REPO = "https://github.com/hook-365/adsb-aircraft-tracker"
-
-
-def build_user_agent(version: str, contact: str = "") -> str:
-    """Return the User-Agent for adsb.im route lookups."""
-    contact = re.sub(r"[\r\n;()\"\\]", "", contact or "").strip()
-    if contact:
-        return f"adsb-aircraft-tracker/{version} (+{ROUTE_API_REPO}; {contact})"
-    return f"adsb-aircraft-tracker/{version} (+{ROUTE_API_REPO})"
-
+# The agent itself is built in http_agent.py, shared with the other clients;
+# both names stay importable from here.
+ROUTE_API_REPO = PROJECT_URL
 
 # After a refusal (403/429) or upstream error (5xx), stop asking for a while
 # instead of retrying on every poll.

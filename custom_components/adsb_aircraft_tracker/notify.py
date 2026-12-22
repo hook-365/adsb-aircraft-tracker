@@ -54,6 +54,8 @@ from .const import (
     DEFAULT_OVERHEAD_ANGLE,
     DEFAULT_OVERHEAD_MAX_ALTITUDE,
     DEFAULT_UPDATE_INTERVAL,
+    SOURCE_ADSBFI,
+    SOURCE_MERGED,
 )
 from . import alert_text, notable, quiet, watchlist
 from .coordinator import ADSBDataUpdateCoordinator
@@ -64,6 +66,11 @@ from .units import M_TO_FT
 # One alert per aircraft pass: an aircraft that was overhead (or already got
 # the low-aircraft alert) is not announced again for this long.
 OVERHEAD_RENOTIFY_SECONDS = 300
+# Military, emergency-squawk and low-aircraft alerts: once per visit, the
+# same way. An aircraft that drops out of the list for a moment (the edge of
+# reception, a late adsb.fi refresh in the merged mode) and comes back
+# within this long is not announced again.
+RENOTIFY_SECONDS = OVERHEAD_RENOTIFY_SECONDS
 # A watched aircraft is announced when it shows up and not again until it
 # has been out of range for this long, so one flickering at the edge of
 # reception alerts once.
@@ -108,9 +115,13 @@ class ADSBNotificationManager:
         self.hass = hass
         self.coordinator = coordinator
         self.config_entry = config_entry
-        self._last_military_aircraft: set[str] = set()
+        # hex -> monotonic time a military aircraft was last in the list
+        self._military_last_seen: dict[str, float] = {}
         self._last_close_aircraft: str | None = None
-        self._last_emergency_aircraft: set[tuple[str, str]] = set()
+        # hex -> monotonic time an aircraft announced as low was last low
+        self._close_last_seen: dict[str, float] = {}
+        # (hex, squawk) -> monotonic time the emergency was last seen
+        self._emergency_last_seen: dict[tuple[str, str], float] = {}
         # hex -> monotonic time it was last inside the overhead cone
         self._overhead_last_seen: dict[str, float] = {}
         # hex -> monotonic time a watched aircraft was last in range
@@ -144,7 +155,9 @@ class ADSBNotificationManager:
         return (
             self.config_entry.options.get(CONF_EXTERNAL_URL) or
             self.config_entry.data.get(CONF_EXTERNAL_URL) or
-            f"http://{self.coordinator.adsb_host}:{self.coordinator.adsb_port}"
+            # The feeder's own map; adsb.fi's globe ({hex} is filled per
+            # aircraft by aircraft_url) when there is no feeder
+            self.coordinator.aircraft_link()
         )
     
     # Placeholders the external URL may contain, filled per aircraft
@@ -478,15 +491,22 @@ class ADSBNotificationManager:
         """Check and notify about military aircraft."""
         military_aircraft = self.coordinator.detect_military_aircraft(aircraft_list)
 
-        current_military = {aircraft.get("hex") for aircraft in military_aircraft if aircraft.get("hex")}
-        new_military = current_military - self._last_military_aircraft
-        
-        if new_military:
-            for aircraft in military_aircraft:
-                if aircraft.get("hex") in new_military:
-                    await self._send_military_notification(aircraft)
-        
-        self._last_military_aircraft = current_military
+        # Once per visit: not again until it has been gone for RENOTIFY_SECONDS
+        now_ts = time.monotonic()
+        for aircraft in military_aircraft:
+            hex_code = aircraft.get("hex")
+            if not hex_code:
+                continue
+            last = self._military_last_seen.get(hex_code)
+            self._military_last_seen[hex_code] = now_ts
+            if last is None:
+                await self._send_military_notification(aircraft)
+
+        self._military_last_seen = {
+            hex_code: seen
+            for hex_code, seen in self._military_last_seen.items()
+            if now_ts - seen <= RENOTIFY_SECONDS
+        }
     
     def _overhead_angles(
         self, plane: dict[str, Any], home_elevation_ft: float, lookahead_s: float
@@ -539,12 +559,23 @@ class ADSBNotificationManager:
         home_elevation_ft = (self.hass.config.elevation or 0) * M_TO_FT
         interval = self.coordinator.update_interval
         lookahead_s = interval.total_seconds() if interval else DEFAULT_UPDATE_INTERVAL
+        # Merged mode: a position from adsb.fi is refreshed on its own,
+        # slower clock, so such an aircraft is looked further ahead
+        online_lookahead_s = lookahead_s
+        if getattr(self.coordinator, "data_source", None) == SOURCE_MERGED:
+            online_lookahead_s = max(lookahead_s, self.coordinator.online_interval)
 
         for plane in aircraft_list or []:
             hex_code = plane.get("hex")
             if not hex_code:
                 continue
-            angles = self._overhead_angles(plane, home_elevation_ft, lookahead_s)
+            angles = self._overhead_angles(
+                plane,
+                home_elevation_ft,
+                online_lookahead_s
+                if plane.get("position_source") == SOURCE_ADSBFI
+                else lookahead_s,
+            )
             if angles is None or angles[1] > threshold:
                 continue
             last = self._overhead_last_seen.get(hex_code)
@@ -563,9 +594,19 @@ class ADSBNotificationManager:
         }
 
     async def _check_close_aircraft(self, aircraft_list: list[dict[str, Any]]) -> None:
-        """Check and notify about very close/low aircraft."""
+        """Check and notify about very close/low aircraft.
+
+        The closest low aircraft is announced, once per visit: not again
+        until it has been out of the low zone for RENOTIFY_SECONDS.
+        """
         if not aircraft_list:
             return
+        now_ts = time.monotonic()
+        self._close_last_seen = {
+            hex_code: seen
+            for hex_code, seen in self._close_last_seen.items()
+            if now_ts - seen <= RENOTIFY_SECONDS
+        }
         
         distance_threshold = self.close_aircraft_distance
         altitude_threshold = self.close_aircraft_altitude
@@ -585,33 +626,48 @@ class ADSBNotificationManager:
             self._last_close_aircraft = None
             return
             
+        # Still low: the ones already announced stay announced
+        for plane in close_aircraft:
+            if plane.get("hex") in self._close_last_seen:
+                self._close_last_seen[plane.get("hex")] = now_ts
+
         closest = min(close_aircraft, key=lambda x: x.get("distance_mi") or 999)
         closest_hex = closest.get("hex")
-        
-        # Only notify if it's a different aircraft
+
+        # Only notify if it's a different aircraft, and one not announced
+        # on this visit already
         if self._last_close_aircraft != closest_hex:
-            await self._send_close_aircraft_notification(closest)
+            if closest_hex not in self._close_last_seen:
+                await self._send_close_aircraft_notification(closest)
+            if closest_hex:
+                self._close_last_seen[closest_hex] = now_ts
             self._last_close_aircraft = closest_hex
     
     async def _check_emergency_squawks(self, aircraft_list: list[dict[str, Any]]) -> None:
         """Check and notify about emergency squawk codes.
 
-        Notifies once per (aircraft, squawk) — not every update cycle. A new
-        emergency from the same aircraft, or the same code after it clears,
-        notifies again.
+        Notifies once per (aircraft, squawk), not every update cycle. A
+        different emergency code from the same aircraft notifies at once;
+        the same code again only after it has been gone (cleared, or the
+        aircraft out of the list) for RENOTIFY_SECONDS.
         """
         emergency_squawks = {"7700", "7600", "7500"}
-        current: set[tuple[str, str]] = set()
+        now_ts = time.monotonic()
 
         for aircraft in aircraft_list:
             squawk = aircraft.get("squawk") or ""
             if squawk in emergency_squawks:
                 key = (aircraft.get("hex") or "", squawk)
-                current.add(key)
-                if key not in self._last_emergency_aircraft:
+                last = self._emergency_last_seen.get(key)
+                self._emergency_last_seen[key] = now_ts
+                if last is None:
                     await self._send_emergency_notification(aircraft)
 
-        self._last_emergency_aircraft = current
+        self._emergency_last_seen = {
+            key: seen
+            for key, seen in self._emergency_last_seen.items()
+            if now_ts - seen <= RENOTIFY_SECONDS
+        }
     
     async def _check_watchlist(
         self, aircraft_list: list[dict[str, Any]], watched: watchlist.Watch

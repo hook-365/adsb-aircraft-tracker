@@ -9,7 +9,7 @@ DOMAIN = "adsb_aircraft_tracker"
 # Home Assistant reads manifest.json; our code (device sw_version, the
 # route-lookup User-Agent, the card cache-buster) reads this constant.
 # Bump BOTH with scripts/release.sh X.Y.Z — CI fails if they differ.
-INTEGRATION_VERSION = "1.15.0"
+INTEGRATION_VERSION = "1.16.0"
 
 # tar1090-db, the aircraft database tar1090 itself uses (rebuilt daily):
 # registration, type, year and owner of every aircraft, and the military flag
@@ -53,6 +53,42 @@ CONF_ADSB_HOST = "adsb_host"
 CONF_ADSB_PORT = "adsb_port"
 CONF_ADSB_PATH = "adsb_path"
 CONF_UPDATE_INTERVAL = "update_interval"
+# Where the aircraft list comes from. Entries created before this option
+# existed have no value and are local-only.
+CONF_DATA_SOURCE = "data_source"
+SOURCE_LOCAL = "local"
+SOURCE_ADSBFI = "adsbfi"
+SOURCE_LOCAL_FALLBACK = "local_fallback"
+# Local feeder polled as usual, with adsb.fi's list (fetched on its own,
+# slower clock) merged in: local wins per aircraft, adsb.fi adds the rest.
+SOURCE_MERGED = "local_merged"
+DATA_SOURCES = (SOURCE_LOCAL, SOURCE_ADSBFI, SOURCE_LOCAL_FALLBACK, SOURCE_MERGED)
+DEFAULT_DATA_SOURCE = SOURCE_LOCAL
+
+# adsb.fi open data (https://github.com/adsbfi/opendata): 1 request per
+# second per user, personal non-commercial use, attribution with a link.
+# We stay well under the limit and stop asking after a refusal.
+ADSBFI_HOME_URL = "https://adsb.fi"
+ADSBFI_ATTRIBUTION = "Data from adsb.fi"
+ADSBFI_GLOBE_URL = "https://globe.adsb.fi/?icao={hex}"
+# Fastest poll, in seconds, whenever adsb.fi can be the source of the list
+ONLINE_MIN_INTERVAL = 10
+# Pause after a 403/429/5xx when the reply carries no Retry-After
+ONLINE_BACKOFF = timedelta(minutes=5)
+# Search radius in nautical miles: used when no distance limit is set / the most adsb.fi serves
+ONLINE_DEFAULT_RADIUS_NM = 50
+ONLINE_MAX_RADIUS_NM = 250
+# Fallback mode: local failures in a row before adsb.fi takes over, and how
+# often the local feeder is tried again while it does
+# Merged mode: seconds between adsb.fi requests (option, never below
+# ONLINE_MIN_INTERVAL), and how old an adsb.fi-only position may be before
+# the aircraft is left out of the merged list
+CONF_ONLINE_INTERVAL = "online_interval"
+DEFAULT_ONLINE_INTERVAL = 30
+MAX_ONLINE_INTERVAL = 60
+MERGED_MAX_POSITION_AGE = 60
+FALLBACK_AFTER_FAILURES = 3
+LOCAL_RETRY_INTERVAL = timedelta(seconds=60)
 CONF_DISTANCE_LIMIT = "distance_limit"
 CONF_NOTIFICATION_DEVICE = "notification_device"
 CONF_EXTERNAL_URL = "external_url"

@@ -124,6 +124,91 @@ def test_furthest_record(logbook):
     assert record.registration == "N2"
 
 
+def test_furthest_record_ignores_adsbfi_polls(logbook):
+    """The record is the reach of the user's own receiver."""
+    track(logbook, DAY1, "a00001", distance_mi=50.0)
+    for step in (20, 30):
+        logbook.observe(
+            [plane("a00002", distance_mi=200.0, latitude=1.0 + step / 10000)],
+            DAY1 + timedelta(seconds=step),
+            own_receiver=False,
+        )
+    assert logbook.records["furthest"].value == 50.0
+    assert logbook.records["furthest"].hex == "a00001"
+
+
+def test_adsbfi_polls_are_logged_apart_from_the_furthest_record(logbook):
+    when = DAY1
+    for lat in (1.0, 1.001):
+        new = logbook.observe(
+            [plane(distance_mi=1.0, altitude_ft=1500, latitude=lat)],
+            when,
+            own_receiver=False,
+        )
+        when += timedelta(seconds=10)
+    assert "furthest" not in logbook.records
+    assert logbook.records["lowest_overhead"].value == 1500
+    assert set(logbook.today) == {"a00001"}
+    assert logbook.today["a00001"].min_distance_mi == 1.0
+    assert "B738" in logbook.types
+    assert new == []  # still inside the baseline days
+
+
+def test_local_position_after_an_adsbfi_poll_sets_the_record(logbook):
+    """Back on the feeder after a fallback: its positions count again."""
+    logbook.observe([plane(distance_mi=60.0)], DAY1, own_receiver=False)
+    logbook.observe(
+        [plane(distance_mi=60.5, latitude=1.001)], DAY1 + timedelta(seconds=10)
+    )
+    assert logbook.records["furthest"].value == 60.5
+
+
+def test_furthest_record_goes_by_each_aircraft_position_source(logbook):
+    """A merged poll mixes the receiver's aircraft with adsb.fi's: only
+    positions from the receiver can set the record."""
+    when = DAY1
+    for lat in (1.0, 1.001):
+        logbook.observe(
+            [
+                plane("a00001", distance_mi=50.0, latitude=lat,
+                      source="local", position_source="local"),
+                # Only adsb.fi has it
+                plane("a00002", distance_mi=200.0, latitude=lat,
+                      source="adsbfi", position_source="adsbfi"),
+                # The receiver hears it, but the position is adsb.fi's
+                plane("a00003", distance_mi=150.0, latitude=lat,
+                      source="local+adsbfi", position_source="adsbfi"),
+                # The receiver's position, callsign filled from adsb.fi
+                plane("a00004", distance_mi=70.0, latitude=lat,
+                      source="local+adsbfi", position_source="local"),
+            ],
+            when,
+        )
+        when += timedelta(seconds=10)
+    assert logbook.records["furthest"].value == 70.0
+    assert logbook.records["furthest"].hex == "a00004"
+    # Everything else is logged for all four
+    assert set(logbook.today) == {"a00001", "a00002", "a00003", "a00004"}
+
+
+def test_coordinator_leaves_the_source_to_each_aircraft():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from custom_components.adsb_aircraft_tracker.coordinator import (
+        ADSBDataUpdateCoordinator,
+    )
+
+    book = MagicMock()
+    book.observe.return_value = []
+    coordinator = SimpleNamespace(logbook=book, active_source="merged", new_types=None)
+    aircraft = [plane(position_source="adsbfi")]
+    ADSBDataUpdateCoordinator._log(coordinator, aircraft)
+    assert book.observe.call_args.args[0] is aircraft
+    assert book.observe.call_args.kwargs == {}
+    assert coordinator.new_types == []
+
+
 def test_furthest_record_ignores_mlat_and_missing_positions(logbook):
     track(logbook, DAY1, "a00001", distance_mi=50.0)
     track(logbook, DAY1, "a00002", distance_mi=300.0, position_derived=True)

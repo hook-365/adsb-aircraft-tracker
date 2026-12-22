@@ -4,6 +4,12 @@ Looks up live state for an ICAO hex from public ADS-B aggregator APIs when the
 local feed is missing fields (typically callsign for MLAT-only contacts).
 Tries adsb.fi first, then airplanes.live. Both are free, no-auth, and update
 in near-real time.
+
+adsb.fi is skipped while the shared limiter (online_client.py) has its
+requests paused, and a refusal seen here starts that pause for the aircraft
+list too. A lookup is one request on a voice question, well inside adsb.fi's
+one per second, so it neither waits for the list's 10 second spacing nor
+counts toward it.
 """
 from __future__ import annotations
 
@@ -17,15 +23,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
+from .const import INTEGRATION_VERSION
+from .http_agent import build_user_agent
+from .online_client import get_limiter
+
 _LOGGER = logging.getLogger(__name__)
 
 # Aggregator endpoints — both return the same `ac[]` shape as tar1090.
+_ADSBFI_SOURCE = "https://opendata.adsb.fi/api/v2/icao/{hex}"
 _SOURCES = [
-    "https://opendata.adsb.fi/api/v2/icao/{hex}",
+    _ADSBFI_SOURCE,
     "https://api.airplanes.live/v2/icao/{hex}",
 ]
 
-_USER_AGENT = "ha-adsb-aircraft-tracker/1.0"
 _TIMEOUT = 4
 _CACHE_TTL = timedelta(seconds=30)
 
@@ -44,8 +54,15 @@ class AircraftState:
 class StateClient:
     """Async client for networked feeder state with TTL cache."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        version: str = INTEGRATION_VERSION,
+        contact: str = "",
+    ) -> None:
+        """Initialize. `version` and `contact` go into the User-Agent."""
         self._hass = hass
+        self._user_agent = build_user_agent(version, contact)
         self._cache: dict[str, tuple[AircraftState, datetime]] = {}
 
     async def async_get_state(self, hex_code: str) -> AircraftState:
@@ -75,15 +92,24 @@ class StateClient:
     async def _async_fetch(self, hex_code: str) -> AircraftState:
         """Try each source in order. First valid hit wins. Never raises."""
         session = async_get_clientsession(self._hass)
-        headers = {"User-Agent": _USER_AGENT, "Accept": "application/json"}
+        headers = {"User-Agent": self._user_agent, "Accept": "application/json"}
+
+        limiter = get_limiter(self._hass)
 
         for url_tpl in _SOURCES:
+            is_adsbfi = url_tpl == _ADSBFI_SOURCE
+            if is_adsbfi and limiter.blocked:
+                _LOGGER.debug("adsb.fi requests are paused; asking the next source")
+                continue
             url = url_tpl.format(hex=hex_code)
             try:
                 async with asyncio.timeout(_TIMEOUT):
                     async with session.get(url, headers=headers) as response:
                         if response.status != 200:
                             _LOGGER.debug("State API %s -> HTTP %d", url, response.status)
+                            if is_adsbfi:
+                                # Pauses the aircraft list as well
+                                limiter.refused(response.status, response.headers)
                             continue
                         data = await response.json()
             except asyncio.TimeoutError:

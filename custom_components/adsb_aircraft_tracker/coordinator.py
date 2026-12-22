@@ -7,6 +7,7 @@ import gzip
 import io
 import json
 import logging
+import math
 import os
 from array import array
 from datetime import datetime, timedelta
@@ -24,6 +25,8 @@ from homeassistant.util import dt as dt_util, slugify
 from . import notable
 from .aircraft_logbook import Logbook, NewType, position_is_derived
 from .geo import distance_and_bearing
+from . import online_client as online_module
+from .online_client import FETCHED_AT, OnlineClient, OnlineSourceError
 from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 
 # Route lookups are batched: the first unknown callsign starts a timer, and
@@ -33,10 +36,31 @@ from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 ROUTE_LOOKUP_BATCH_WINDOW = timedelta(minutes=2)
 from .const import (
     DOMAIN,
+    ADSBFI_ATTRIBUTION,
+    ADSBFI_GLOBE_URL,
+    ADSBFI_HOME_URL,
     CONF_ADSB_HOST,
     CONF_ADSB_PORT,
     CONF_ADSB_PATH,
+    CONF_DATA_SOURCE,
     CONF_DISTANCE_LIMIT,
+    CONF_ONLINE_INTERVAL,
+    CONF_ROUTE_API_CONTACT,
+    DATA_SOURCES,
+    DEFAULT_DATA_SOURCE,
+    DEFAULT_ONLINE_INTERVAL,
+    MAX_ONLINE_INTERVAL,
+    MERGED_MAX_POSITION_AGE,
+    FALLBACK_AFTER_FAILURES,
+    INTEGRATION_VERSION,
+    LOCAL_RETRY_INTERVAL,
+    ONLINE_DEFAULT_RADIUS_NM,
+    ONLINE_MAX_RADIUS_NM,
+    ONLINE_MIN_INTERVAL,
+    SOURCE_ADSBFI,
+    SOURCE_LOCAL,
+    SOURCE_LOCAL_FALLBACK,
+    SOURCE_MERGED,
     CONF_LOGBOOK_ENABLED,
     CONF_LOGBOOK_RETENTION_DAYS,
     CONF_NOTABLE_ENABLED,
@@ -55,6 +79,161 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# hass.data key: entry id -> local failures in a row. Kept outside the
+# coordinator because a failed first poll makes Home Assistant retry the
+# setup with a new coordinator, which would otherwise start counting again
+# and never reach the fallback while the feeder is down at startup.
+_LOCAL_FAILURES = f"{DOMAIN}_local_failures"
+
+
+def online_radius_nm(distance_limit_mi: float | None) -> int:
+    """Search radius to ask adsb.fi for, in whole nautical miles.
+
+    The distance limit (statute miles) rounded up, so nothing inside the
+    limit is missed; the default when there is no limit; never more than
+    adsb.fi serves.
+    """
+    if not distance_limit_mi or distance_limit_mi <= 0:
+        return ONLINE_DEFAULT_RADIUS_NM
+    return max(1, min(math.ceil(distance_limit_mi / NM_TO_MI), ONLINE_MAX_RADIUS_NM))
+
+
+def effective_update_interval(data_source: str, update_interval: timedelta) -> timedelta:
+    """The poll interval in use: never under ONLINE_MIN_INTERVAL in the modes
+    where every poll can be a request to adsb.fi.
+
+    Merged mode is not one of them: its polls go to the local feeder, and
+    adsb.fi is asked on a clock of its own (CONF_ONLINE_INTERVAL).
+    """
+    if data_source in (SOURCE_ADSBFI, SOURCE_LOCAL_FALLBACK):
+        return max(update_interval, timedelta(seconds=ONLINE_MIN_INTERVAL))
+    return update_interval
+
+
+def clear_local_failures(hass: HomeAssistant, entry_id: str) -> None:
+    """Forget an entry's count of local failures in a row."""
+    hass.data.get(_LOCAL_FAILURES, {}).pop(entry_id, None)
+
+
+# The modes that fall back to adsb.fi while the feeder is down
+_FALLBACK_SOURCES = (SOURCE_LOCAL_FALLBACK, SOURCE_MERGED)
+
+# `active_source` of a merged-mode poll in which adsb.fi data is in the list
+# (a merged-mode poll without any is SOURCE_LOCAL)
+ACTIVE_MERGED = "merged"
+# Per-aircraft "source": SOURCE_LOCAL, SOURCE_ADSBFI, or a record from the
+# local feeder completed with adsb.fi's data
+AIRCRAFT_SOURCE_BOTH = f"{SOURCE_LOCAL}+{SOURCE_ADSBFI}"
+
+# Where a raw aircraft and its position came from, set by merge_aircraft()
+_RAW_SOURCE = "_source"
+_RAW_POSITION_SOURCE = "_position_source"
+# With a position taken from adsb.fi come the fields that describe it
+_POSITION_FIELDS = ("lat", "lon", "seen_pos", "type", "mlat", "tisb", "nic", "rc")
+# Never copied into a local record: they describe one receiver's reception,
+# or the position (handled apart)
+_NOT_FILLED = frozenset(
+    {*_POSITION_FIELDS, "hex", "seen", "rssi", "messages", "dst", "dir",
+     "r_dst", "r_dir", "lastPosition", "nac_p", "nac_v", "sil", "sil_type",
+     "gva", "sda", "version"}
+)
+
+
+def _has_position(plane: dict[str, Any]) -> bool:
+    return all(
+        isinstance(plane.get(key), (int, float)) and not isinstance(plane.get(key), bool)
+        for key in ("lat", "lon")
+    )
+
+
+def _is_missing(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _position_is_fresh(plane: dict[str, Any]) -> bool:
+    """True when an adsb.fi position was recent enough when we fetched it.
+
+    The age of our copy is deliberately not added: an aircraft would drop
+    out of the list late in every refresh interval and come back with the
+    next fetch, alerting each time. The copy as a whole has its own limit
+    (see _merge_online).
+    """
+    seen_pos = plane.get("seen_pos")
+    if not isinstance(seen_pos, (int, float)) or isinstance(seen_pos, bool):
+        seen_pos = 0
+    return seen_pos <= MERGED_MAX_POSITION_AGE
+
+
+def merge_aircraft(
+    local: list[dict[str, Any]], online: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], bool]:
+    """Merge adsb.fi's aircraft into the local feeder's, by ICAO hex.
+
+    The user's own receiver wins: nothing the local record has is replaced.
+    - Local record with a position: kept; fields it lacks (callsign,
+      registration, type, ...) are filled from adsb.fi.
+    - Local record without a position: the same, and it gets adsb.fi's
+      position if that is fresh.
+    - Aircraft only adsb.fi has: added when it has a fresh position.
+    "Fresh" is a position no older than MERGED_MAX_POSITION_AGE when
+    adsb.fi answered.
+
+    Returns new dicts (the inputs are not changed), each tagged with where
+    it and its position came from, and whether adsb.fi contributed anything.
+    """
+    by_hex: dict[str, dict[str, Any]] = {}
+    for plane in online:
+        key = str(plane.get("hex") or "").strip().lower()
+        if key:
+            by_hex.setdefault(key, plane)
+
+    merged: list[dict[str, Any]] = []
+    contributed = False
+    seen: set[str] = set()
+    for plane in local:
+        key = str(plane.get("hex") or "").strip().lower()
+        seen.add(key)
+        record = dict(plane)
+        other = by_hex.get(key) if key else None
+        source = SOURCE_LOCAL
+        position_source = SOURCE_LOCAL if _has_position(plane) else None
+        if other is not None:
+            if (
+                position_source is None
+                and _has_position(other)
+                and _position_is_fresh(other)
+            ):
+                for field in _POSITION_FIELDS:
+                    record.pop(field, None)
+                    if field in other:
+                        record[field] = other[field]
+                position_source = SOURCE_ADSBFI
+                source = AIRCRAFT_SOURCE_BOTH
+            for field, value in other.items():
+                if (
+                    field not in _NOT_FILLED
+                    and _is_missing(record.get(field))
+                    and not _is_missing(value)
+                ):
+                    record[field] = value
+                    source = AIRCRAFT_SOURCE_BOTH
+        if source != SOURCE_LOCAL:
+            contributed = True
+        record[_RAW_SOURCE] = source
+        record[_RAW_POSITION_SOURCE] = position_source
+        merged.append(record)
+
+    for key, plane in by_hex.items():
+        if key in seen:
+            continue
+        if not _has_position(plane) or not _position_is_fresh(plane):
+            continue
+        merged.append(
+            {**plane, _RAW_SOURCE: SOURCE_ADSBFI, _RAW_POSITION_SOURCE: SOURCE_ADSBFI}
+        )
+        contributed = True
+    return merged, contributed
 
 
 class RegistryEntry(NamedTuple):
@@ -160,14 +339,66 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         self.config_entry = config_entry
         # Options (UI-editable) override the original setup data
         config = {**config_entry.data, **config_entry.options}
-        self.adsb_host = config[CONF_ADSB_HOST]
+        # Where the aircraft list comes from (see const.py). Entries from
+        # before the option existed, and unknown values, are local-only.
+        data_source = config.get(CONF_DATA_SOURCE, DEFAULT_DATA_SOURCE)
+        if data_source not in DATA_SOURCES:
+            data_source = DEFAULT_DATA_SOURCE
+        self.data_source: str = data_source
+        # None for an adsb.fi-only entry: there is no feeder
+        self.adsb_host: str | None = (
+            None if data_source == SOURCE_ADSBFI
+            else (config.get(CONF_ADSB_HOST) or None)
+        )
         self.adsb_port = config.get(CONF_ADSB_PORT, DEFAULT_ADSB_PORT)
         self.distance_limit = config.get(CONF_DISTANCE_LIMIT, DEFAULT_DISTANCE_LIMIT)
 
         # Build ADSB URL (path is discovered by the config flow; entries
         # created before path discovery existed use the tar1090 default)
         adsb_path = config.get(CONF_ADSB_PATH) or DEFAULT_ADSB_PATH
-        self.adsb_url = f"http://{self.adsb_host}:{self.adsb_port}{adsb_path}"
+        self.adsb_url: str | None = (
+            f"http://{self.adsb_host}:{self.adsb_port}{adsb_path}"
+            if self.adsb_host else None
+        )
+
+        # What the last successful poll used: SOURCE_LOCAL, SOURCE_ADSBFI, or
+        # ACTIVE_MERGED (merged mode, with adsb.fi data in the list)
+        self.active_source: str = (
+            SOURCE_ADSBFI if data_source == SOURCE_ADSBFI else SOURCE_LOCAL
+        )
+        # adsb.fi client: only exists when adsb.fi can be asked at all
+        self.online_client = None
+        if data_source != SOURCE_LOCAL:
+            self.online_client = OnlineClient(
+                hass,
+                version=INTEGRATION_VERSION,
+                contact=config_entry.options.get(CONF_ROUTE_API_CONTACT, ""),
+            )
+        # Fallback (and merged) mode: True while adsb.fi stands in for the
+        # local feeder
+        self._on_fallback = False
+        self._last_local_attempt: float | None = None
+        if data_source not in _FALLBACK_SOURCES:
+            # A count left by an earlier mode of this entry means nothing now
+            clear_local_failures(hass, config_entry.entry_id)
+        # Merged mode: adsb.fi is asked on its own clock, in the background,
+        # so a slow answer never holds up the local feeder's poll
+        try:
+            online_interval = float(
+                config.get(CONF_ONLINE_INTERVAL, DEFAULT_ONLINE_INTERVAL)
+            )
+        except (TypeError, ValueError):
+            online_interval = DEFAULT_ONLINE_INTERVAL
+        self.online_interval: float = min(
+            max(online_interval, ONLINE_MIN_INTERVAL), MAX_ONLINE_INTERVAL
+        )
+        self._online_copy: dict[str, Any] | None = None
+        self._online_copy_at: float = 0.0
+        # When (monotonic) adsb.fi is to be asked next: a refresh interval
+        # after a request, ONLINE_MIN_INTERVAL after a failed one
+        self._online_due: float | None = None
+        self._online_task: asyncio.Task | None = None
+        update_interval = effective_update_interval(data_source, update_interval)
 
         # Load aircraft types database (will be loaded async after init)
         self.aircraft_types_db = {}
@@ -381,8 +612,59 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         """Format a ground speed (stored in knots) with its unit."""
         return self.units.format_speed(knots)
 
-    async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch aircraft data from ADSB source."""
+    @property
+    def source_label(self) -> str:
+        """Short name of the configured source, for the device name."""
+        return self.adsb_host or "adsb.fi"
+
+    @property
+    def configuration_url(self) -> str:
+        """Where the data comes from: the feeder's JSON, or adsb.fi."""
+        return self.adsb_url or ADSBFI_HOME_URL
+
+    @property
+    def attribution(self) -> str | None:
+        """Credit line adsb.fi asks for; None while the data is the feeder's."""
+        return ADSBFI_ATTRIBUTION if self.active_source != SOURCE_LOCAL else None
+
+    def aircraft_link(self, icao_hex: str | None = None) -> str:
+        """Default link for an aircraft: the feeder's map, or adsb.fi's globe
+        when there is no feeder. Without a hex the adsb.fi link keeps its
+        {hex} placeholder for the caller to fill."""
+        if self.adsb_host:
+            return f"http://{self.adsb_host}:{self.adsb_port}"
+        if icao_hex is None:
+            return ADSBFI_GLOBE_URL
+        return ADSBFI_GLOBE_URL.format(hex=icao_hex)
+
+    @property
+    def online_radius_nm(self) -> int:
+        """Radius asked of adsb.fi, from the distance limit."""
+        return online_radius_nm(self.distance_limit)
+
+    @staticmethod
+    def _monotonic() -> float:
+        # The adsb.fi limiter's clock, so the two always agree
+        return online_module._monotonic()
+
+    @property
+    def _local_failures(self) -> int:
+        return self.hass.data.get(_LOCAL_FAILURES, {}).get(
+            self.config_entry.entry_id, 0
+        )
+
+    @_local_failures.setter
+    def _local_failures(self, value: int) -> None:
+        counts = self.hass.data.setdefault(_LOCAL_FAILURES, {})
+        if value:
+            counts[self.config_entry.entry_id] = value
+        else:
+            counts.pop(self.config_entry.entry_id, None)
+
+    async def _async_fetch_local(self) -> dict[str, Any]:
+        """Fetch aircraft.json from the local feeder."""
+        if not self.adsb_url:
+            raise UpdateFailed("No local ADSB feeder is configured")
         try:
             session = async_get_clientsession(self.hass)
 
@@ -405,12 +687,184 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(f"Invalid JSON from ADSB source: {err}") from err
 
         # Validate data structure
-        if "aircraft" not in data:
+        if not isinstance(data, dict) or "aircraft" not in data:
             raise UpdateFailed("Invalid ADSB data: missing aircraft array")
+        return data
+
+    async def _async_fetch_online(self) -> dict[str, Any]:
+        """Fetch the aircraft around home from adsb.fi.
+
+        One call to the client, no retry. The client's shared limiter keeps
+        requests ONLINE_MIN_INTERVAL apart and refuses while backing off.
+        """
+        if self.online_client is None:
+            raise UpdateFailed("adsb.fi is not enabled for this entry")
+        try:
+            data = await self.online_client.async_fetch(
+                self.hass.config.latitude,
+                self.hass.config.longitude,
+                self.online_radius_nm,
+            )
+        except OnlineSourceError as err:
+            raise UpdateFailed(f"Error fetching aircraft from adsb.fi: {err}") from err
+        if not isinstance(data, dict) or "aircraft" not in data:
+            raise UpdateFailed("Invalid adsb.fi data: missing aircraft array")
+        self._keep_online_copy(data)
+        return data
+
+    def _keep_online_copy(self, data: dict[str, Any]) -> None:
+        self._online_copy = data
+        fetched = data.get(FETCHED_AT)
+        self._online_copy_at = (
+            fetched if isinstance(fetched, (int, float)) else self._monotonic()
+        )
+
+    async def _async_fetch(self) -> tuple[dict[str, Any], str]:
+        """Fetch from the source in use. Returns (raw data, source used)."""
+        if self.data_source == SOURCE_ADSBFI:
+            return await self._async_fetch_online(), SOURCE_ADSBFI
+        if self.data_source not in _FALLBACK_SOURCES:
+            return await self._async_fetch_local(), SOURCE_LOCAL
+
+        # Local first, adsb.fi only while the feeder is down
+        now = self._monotonic()
+        if self._on_fallback:
+            if (
+                self._last_local_attempt is None
+                or now - self._last_local_attempt
+                >= LOCAL_RETRY_INTERVAL.total_seconds()
+            ):
+                self._last_local_attempt = now
+                try:
+                    data = await self._async_fetch_local()
+                except UpdateFailed as err:
+                    _LOGGER.debug("Local feeder still down: %s", err)
+                else:
+                    self._on_fallback = False
+                    self._local_failures = 0
+                    _LOGGER.info(
+                        "Local feeder %s is back; no longer using adsb.fi alone",
+                        self.adsb_host,
+                    )
+                    return data, SOURCE_LOCAL
+            return await self._async_fetch_online_on_fallback(), SOURCE_ADSBFI
+
+        try:
+            data = await self._async_fetch_local()
+        except UpdateFailed as err:
+            self._local_failures += 1
+            if self._local_failures < FALLBACK_AFTER_FAILURES:
+                raise
+            self._on_fallback = True
+            self._last_local_attempt = now
+            _LOGGER.info(
+                "Local feeder %s failed %d times in a row (%s); using adsb.fi "
+                "until it answers again",
+                self.adsb_host, self._local_failures, err,
+            )
+            return await self._async_fetch_online_on_fallback(), SOURCE_ADSBFI
+        self._local_failures = 0
+        return data, SOURCE_LOCAL
+
+    def _online_is_due(self, now: float) -> bool:
+        # Half a second of slack: a poll that fires a moment early still counts
+        return self._online_due is None or now >= self._online_due - 0.5
+
+    def _usable_online_copy(self, now: float) -> dict[str, Any] | None:
+        """Our copy of adsb.fi's list, while it may still be shown.
+
+        Kept for two refresh intervals, so one failed fetch does not empty
+        the list (and bring every aircraft back, re-alerting, with the next
+        good one); after that it is dropped whole.
+        """
+        if self._online_copy is None:
+            return None
+        if now - self._online_copy_at > 2 * self.online_interval:
+            self._online_copy = None
+        return self._online_copy
+
+    def _start_online_refresh(self) -> None:
+        """Merged mode: ask adsb.fi again when our copy is due, in the background."""
+        if self._online_task is not None and not self._online_task.done():
+            return
+        now = self._monotonic()
+        if not self._online_is_due(now):
+            return
+        if self.online_client is None or self.online_client.backing_off:
+            return
+        self._online_due = now + self.online_interval
+        self._online_task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_refresh_online_copy(now),
+            f"{DOMAIN} adsb.fi refresh",
+        )
+
+    async def _async_refresh_online_copy(self, started: float) -> None:
+        try:
+            await self._async_fetch_online()
+        except UpdateFailed as err:
+            # The local feeder's list carries on without it. Asked again
+            # soon rather than a whole interval later (the limiter still
+            # spaces the requests and refuses during a pause)
+            self._online_due = started + ONLINE_MIN_INTERVAL
+            _LOGGER.debug("adsb.fi not merged in: %s", err)
+
+    async def _async_fetch_online_on_fallback(self) -> dict[str, Any]:
+        """adsb.fi alone, while the feeder is down.
+
+        Fallback mode asks on every poll (its polls are at least
+        ONLINE_MIN_INTERVAL apart). Merged mode polls faster than that and
+        has a refresh interval of its own for adsb.fi, which holds here
+        too: between refreshes the polls get our copy.
+        """
+        if self.data_source != SOURCE_MERGED:
+            return await self._async_fetch_online()
+        now = self._monotonic()
+        copy = self._usable_online_copy(now)
+        if not self._online_is_due(now):
+            if copy is not None:
+                return copy
+            raise UpdateFailed("adsb.fi did not answer; it is asked again shortly")
+        self._online_due = now + self.online_interval
+        try:
+            return await self._async_fetch_online()
+        except UpdateFailed:
+            self._online_due = now + ONLINE_MIN_INTERVAL
+            if copy is not None:
+                return copy
+            raise
+
+    def _merge_online(self, data: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        """Merged mode: the local poll plus our copy of adsb.fi's list."""
+        self._start_online_refresh()
+        copy = self._usable_online_copy(self._monotonic())
+        if copy is None:
+            return data, SOURCE_LOCAL
+        aircraft, contributed = merge_aircraft(data["aircraft"], copy["aircraft"])
+        if not contributed:
+            return data, SOURCE_LOCAL
+        return {**data, "aircraft": aircraft}, ACTIVE_MERGED
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Fetch aircraft data from the ADSB source and process it."""
+        data, source = await self._async_fetch()
+        if self.data_source == SOURCE_MERGED and source == SOURCE_LOCAL:
+            data, source = self._merge_online(data)
+        self.active_source = source
 
         # Process and enrich aircraft data. Include all aircraft, even without
         # position data (important for military detection).
-        processed_aircraft = [self._process_aircraft(plane) for plane in data["aircraft"]]
+        # Each is tagged with where it came from; only a merged poll mixes them.
+        default = SOURCE_ADSBFI if source == SOURCE_ADSBFI else SOURCE_LOCAL
+        processed_aircraft = []
+        for plane in data["aircraft"]:
+            processed = self._process_aircraft(plane)
+            processed["source"] = plane.get(_RAW_SOURCE, default)
+            processed["position_source"] = (
+                plane.get(_RAW_POSITION_SOURCE, default)
+                if processed["latitude"] is not None else None
+            )
+            processed_aircraft.append(processed)
 
         # Filter by distance if a limit is set (limit and distance_mi are
         # both statute miles; aircraft with no known distance are dropped)
@@ -433,6 +887,7 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             "aircraft_count": len(processed_aircraft),
             "last_update": data.get("now"),
             "total_messages": data.get("messages", 0),
+            "source": source,
         }
 
         # Check for notifications against the fresh data
@@ -529,6 +984,9 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         if self.logbook is None:
             return
         try:
+            # Each aircraft says where its position came from
+            # ("position_source"); the logbook keeps adsb.fi's positions out
+            # of the furthest record
             new_types = self.logbook.observe(aircraft_list, dt_util.now())
         except Exception:
             _LOGGER.exception("Logbook update failed")
