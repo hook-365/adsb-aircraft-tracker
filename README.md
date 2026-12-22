@@ -13,6 +13,12 @@ Track the aircraft around your home in Home Assistant, from your own dump1090/ta
 
 ## What's new
 
+**1.16.1**
+
+- **UAT (978 MHz) aircraft.** A feeder's separate 978 MHz list (PiAware with dump978-fa, tar1090 with `ENABLE_978`) is found automatically and added to yours, and counted on the stats card and in the logbook. See [UAT receivers](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#uat-978-mhz-receivers).
+- **The settings show which feeder paths work**, each with a ✅ or ❌.
+- **Year built** on the closest-aircraft card.
+
 **1.16.0**
 
 - **No receiver needed.** A new **Data source** setting takes the aircraft around your home from [adsb.fi](https://adsb.fi) instead of a feeder on your network, uses adsb.fi only while your feeder is down, or merges the two. See [Using adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi).
