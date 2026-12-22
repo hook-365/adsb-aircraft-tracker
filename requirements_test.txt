@@ -1,2 +1,6 @@
 # Brings in Home Assistant itself plus the pytest fixtures used in tests/
 pytest-homeassistant-custom-component
+# habluetooth 10 dropped util.recover_adapter, which the Home Assistant test
+# fixtures still patch: every test fails at setup. Remove the pin once
+# pytest-homeassistant-custom-component brings a Home Assistant that copes.
+habluetooth<10
