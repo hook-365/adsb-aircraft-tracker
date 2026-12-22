@@ -28,19 +28,13 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 ## Installation
 
-### Via HACS (Recommended)
+### From the Marketplace (recommended)
 
-1. Open HACS in Home Assistant
-2. Click on "Integrations"
-3. Click the three dots in the top right corner
-4. Select "Custom repositories"
-5. Add this repository URL: `https://github.com/hook-365/adsb-aircraft-tracker`
-6. Select "Integration" as the category
-7. Click "Add"
-8. Find "ADSB Aircraft Tracker" in the integration list and install
-9. Restart Home Assistant
-10. Go to Settings → Devices & Services → Add Integration
-11. Search for "ADSB Aircraft Tracker" and follow the setup
+1. Open the **Marketplace** in Home Assistant
+2. Search for **ADSB Aircraft Tracker** and install it
+3. Restart Home Assistant
+4. Go to Settings → Devices & Services → Add Integration
+5. Search for "ADSB Aircraft Tracker" and follow the setup
 
 ### Manual Installation
 
@@ -113,7 +107,7 @@ See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/mai
 - **Military, emergency squawk and low aircraft alerts are once per visit**: the same aircraft does not alert again until it has been gone for 5 minutes.
 
 Every release lists its changes in [CHANGELOG.md](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/CHANGELOG.md), newest first.
-The same notes appear on the [GitHub release][releases] and in HACS when it
+The same notes appear on the [GitHub release][releases] and in the Marketplace when it
 offers you the update, so you can see what changed before you install it.
 
 ## Troubleshooting
