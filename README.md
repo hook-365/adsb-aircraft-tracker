@@ -4,6 +4,8 @@
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)
 [![Active installs][installs-shield]][installs]
+[![Tests][tests-shield]][tests]
+[![Downloads][downloads-shield]][releases]
 
 A comprehensive Home Assistant integration for tracking aircraft using ADSB data from dump1090/tar1090 feeders, or from [adsb.fi](https://adsb.fi) if you have no receiver, with built-in dashboard cards, voice queries and military aircraft alerts.
 
@@ -43,11 +45,17 @@ offers you the update, so you can see what changed before you install it.
 
 ### From the Marketplace (recommended)
 
-1. Open the **Marketplace** in Home Assistant
-2. Search for **ADSB Aircraft Tracker** and install it
-3. Restart Home Assistant
-4. Go to Settings → Devices & Services → Add Integration
-5. Search for "ADSB Aircraft Tracker" and follow the setup
+1. Open this repository in the **Marketplace** in Home Assistant and install it:
+
+   [![Open this repository in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=hook-365&repository=adsb-aircraft-tracker&category=integration)
+
+   Or open the Marketplace yourself and search for **ADSB Aircraft Tracker**.
+2. Restart Home Assistant
+3. Add the integration and follow the setup:
+
+   [![Add the integration to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=adsb_aircraft_tracker)
+
+   Or go to Settings → Devices & Services → Add Integration and search for "ADSB Aircraft Tracker".
 
 ### Manual Installation
 
@@ -133,6 +141,9 @@ This project is under the [MIT License](LICENSE).
 
 ---
 
+[tests-shield]: https://img.shields.io/github/actions/workflow/status/hook-365/adsb-aircraft-tracker/tests.yml?branch=main&label=tests&style=for-the-badge
+[tests]: https://github.com/hook-365/adsb-aircraft-tracker/actions/workflows/tests.yml
+[downloads-shield]: https://img.shields.io/github/downloads/hook-365/adsb-aircraft-tracker/total.svg?style=for-the-badge
 [commits-shield]: https://img.shields.io/github/commit-activity/y/hook-365/adsb-aircraft-tracker.svg?style=for-the-badge
 [commits]: https://github.com/hook-365/adsb-aircraft-tracker/commits/main
 [installs-shield]: https://img.shields.io/badge/dynamic/json?style=for-the-badge&label=active%20installs&color=41BDF5&url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json&query=%24.adsb_aircraft_tracker.total
