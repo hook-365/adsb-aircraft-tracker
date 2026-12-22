@@ -11,15 +11,14 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 ## Features
 
-- 📊 **Six built-in dashboard cards**, in the **Add card** picker with a live preview and a visual editor: nearest aircraft, closest aircraft detail, military alert, receiver stats, logbook and radar. They find your tracker's entities by themselves and work with multiple feeders.
-- 🛩️ **Aircraft tracking** within a configurable distance of your Home Assistant home location: tail number, flight, altitude, speed, type, operator and flight route, in aeronautical, imperial or metric units. Registration and type are filled in from the tar1090-db database when the feeder doesn't send them.
-- 📡 **Any readsb-style `aircraft.json` source** (tar1090, readsb, dump1090-fa/SkyAware, or bridges from other receivers), with the data path auto-detected, or [adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi) with no receiver at all.
-- 🖼️ **Aircraft photos** from [planespotters.net](https://www.planespotters.net) on the cards and in notifications, cached a day and credited.
-- 📱 **Notifications** to one phone, several, or a notify group: military, low, overhead, emergency squawk (7700/7600/7500) and watched aircraft (your own tail numbers, hex codes, callsigns, types and operators), with your own wording, quiet hours, a Snooze button and an event for every alert.
-- 🚓 **Notable aircraft** (optional): police, air ambulance, government, firefighting and coast guard aircraft, recognised by ICAO hex code from [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), with an alert per group.
-- 📒 **Logbook** (optional): a local history of unique aircraft per day, types seen and your records.
-- 🗣️ **Voice / Assist**: 7 intents with 77 sentence variations and TTS-friendly answers, also exposed as LLM tools for AI conversation agents (Home Assistant 2026.8+).
-- 🔧 **Runtime configuration** (no restart required) and services for testing and manual control.
+- Six built-in [dashboard cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md)
+- Aircraft tracking around your home, with routes and photos
+- Works with any tar1090 / readsb / dump1090 feeder, or [adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi) with no receiver
+- [Notifications](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md) for military, low, overhead, emergency and watched aircraft
+- Notable aircraft: police, air ambulance, government and more
+- [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) of the aircraft and types you've seen
+- [Voice / Assist](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/voice.md) support
+- Configured in the UI, no restart needed
 
 ## Requirements
 
