@@ -97,7 +97,7 @@
       },
       "basic_settings": {
         "title": "Basic Connection & Data Settings",
-        "description": "Configure where the aircraft list comes from, how often it is updated and the tracking range.\n\n**adsb.fi:** Data comes from [adsb.fi]({adsbfi_url}), for the area around your Home Assistant home location. Their open data is for personal, non-commercial use. It is polled at most every 10 seconds, and alerts for very close or low aircraft can be less precise than with a local receiver.\n\n**Local feeder + adsb.fi (merged):** your feeder is polled as usual, and adsb.fi adds the aircraft beyond your receiver's reach. Those positions refresh on their own slower clock ({default_online_interval} seconds by default), so they can lag; the aircraft your receiver hears are unaffected. Data credited to [adsb.fi]({adsbfi_url}), personal, non-commercial use. If your feeder goes down, adsb.fi takes over as in the fallback mode.\n\nAn entry set up for adsb.fi only has no feeder address, so it can't switch to a local feeder here: add the integration again to use one.\n\n💡 **Tip:** Lower update intervals provide more real-time data but use more system resources.",
+        "description": "Configure where the aircraft list comes from, how often it is updated and the tracking range.\n\n**adsb.fi:** Data comes from [adsb.fi]({adsbfi_url}), for the area around your Home Assistant home location. Their open data is for personal, non-commercial use. It is polled at most every 10 seconds, and alerts for very close or low aircraft can be less precise than with a local receiver.\n\n**Local feeder + adsb.fi (merged):** your feeder is polled as usual, and adsb.fi adds the aircraft beyond your receiver's reach. Those positions refresh on their own slower clock ({default_online_interval} seconds by default), so they can lag; the aircraft your receiver hears are unaffected. Data credited to [adsb.fi]({adsbfi_url}), personal, non-commercial use. If your feeder goes down, adsb.fi takes over as in the fallback mode.\n\nAn entry set up for adsb.fi only has no feeder address, so it can't switch to a local feeder here: add the integration again to use one.\n\n{path_report}💡 **Tip:** Lower update intervals provide more real-time data but use more system resources.",
         "data": {
           "data_source": "🛰️ Aircraft Data Source",
           "update_interval": "⏱️ Data Refresh Rate (seconds)",
@@ -258,7 +258,8 @@
       }
     },
     "error": {
-      "interval_too_fast": "adsb.fi may be polled at most every 10 seconds. Enter 10 or more."
+      "interval_too_fast": "adsb.fi may be polled at most every 10 seconds. Enter 10 or more.",
+      "uat_not_found": "That path doesn't answer with an aircraft list on your feeder right now. Check it in a browser, leave the field blank to auto-detect, or enter `off`."
     }
   },
   "selector": {

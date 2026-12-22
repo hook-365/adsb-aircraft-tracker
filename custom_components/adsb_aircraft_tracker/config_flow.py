@@ -36,6 +36,8 @@ from .const import (
     SOURCE_MERGED,
     CONF_ONLINE_INTERVAL,
     CONF_UAT_PATH,
+    UAT_OFF,
+    UAT_PATH_CANDIDATES,
     UAT_SUGGESTED_PATH,
     DEFAULT_ONLINE_INTERVAL,
     MAX_ONLINE_INTERVAL,
@@ -89,6 +91,7 @@ from .const import (
     CONF_UNITS,
     DEFAULT_UNITS,
     DEFAULT_AIRCRAFT_PHOTOS,
+    DEFAULT_ADSB_PATH,
     DEFAULT_ADSB_PORT,
     ADSB_PATH_CANDIDATES,
     DEFAULT_UPDATE_INTERVAL,
@@ -280,6 +283,54 @@ async def _probe_path(
     if not isinstance(json_data, dict) or not isinstance(json_data.get("aircraft"), list):
         raise InvalidADSBData(f"No aircraft list in response from {url}")
     return json_data
+
+
+async def _check_path(
+    session: aiohttp.ClientSession, host: str, port: int, path: str
+) -> tuple[bool, str]:
+    """Ask one path for an aircraft list now: (works, what happened)."""
+    try:
+        async with asyncio.timeout(4):
+            found = await _probe_path(session, host, port, path)
+    except InvalidHost as err:
+        return False, f"not found ({str(err).split(' from ')[0]})"
+    except InvalidADSBData:
+        return False, "answers, but not with an aircraft list"
+    except Exception:  # noqa: BLE001 - a report, never a reason to fail the form
+        return False, "no answer"
+    return True, f"{len(found['aircraft'])} aircraft"
+
+
+def _is_uat_off(path: str) -> bool:
+    return path.strip().strip("/").lower() == UAT_OFF
+
+
+async def _path_report(
+    hass: HomeAssistant, host: str, port: int, feeder_path: str, uat_path: str
+) -> str:
+    """The feeder's paths, each tried now, as a list for the options form."""
+    if _is_uat_off(uat_path):
+        uat_paths: tuple[str, ...] = ()
+    elif uat_path:
+        uat_paths = (uat_path,)
+    else:
+        uat_paths = UAT_PATH_CANDIDATES
+    checks = [("Aircraft list", feeder_path)] + [
+        ("UAT (978 MHz)", path) for path in uat_paths
+    ]
+    session = async_get_clientsession(hass)
+    results = await asyncio.gather(
+        *(_check_path(session, host, port, path) for _label, path in checks)
+    )
+    lines = [
+        f"- {'✅' if works else '❌'} {label}: `{path}` ({detail})"
+        for (label, path), (works, detail) in zip(checks, results)
+    ]
+    if not uat_paths:
+        lines.append("- UAT (978 MHz): off, not looked for")
+    return (
+        f"**Paths on {host}:{port}, tried just now:**\n" + "\n".join(lines) + "\n\n"
+    )
 
 
 async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
@@ -777,6 +828,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         # What the running tracker found by itself, for the field's help text
         running = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
         found_uat = getattr(running.get("coordinator"), "uat_path", None)
+        feeder_host = (current_data.get(CONF_ADSB_HOST) or "").strip()
+        feeder_port = current_data.get(CONF_ADSB_PORT, DEFAULT_ADSB_PORT)
 
         if user_input is not None:
             if has_host:
@@ -789,6 +842,15 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             interval = user_input.get(CONF_UPDATE_INTERVAL, current_update)
             if _interval_too_fast(source, interval):
                 errors[CONF_UPDATE_INTERVAL] = "interval_too_fast"
+            # A typed UAT path has to answer with an aircraft list now
+            typed_uat = user_input.get(CONF_UAT_PATH, "")
+            if typed_uat and not _is_uat_off(typed_uat):
+                works, _detail = await _check_path(
+                    async_get_clientsession(self.hass), feeder_host, feeder_port, typed_uat
+                )
+                if not works:
+                    errors[CONF_UAT_PATH] = "uat_not_found"
+            if errors:
                 # Show the form again as it was sent
                 current_source = source
                 current_update = interval
@@ -837,6 +899,14 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 "distance_unit": units.distance_name,
                 "uat_path": UAT_SUGGESTED_PATH,
                 "uat_found": found_uat or "none",
+                "path_report": (
+                    await _path_report(
+                        self.hass, feeder_host, feeder_port,
+                        current_data.get(CONF_ADSB_PATH) or DEFAULT_ADSB_PATH,
+                        current_uat,
+                    )
+                    if has_host else ""
+                ),
                 **INTERVAL_PLACEHOLDERS,
             },
         )

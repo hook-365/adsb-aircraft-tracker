@@ -23,6 +23,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   the export). A new **UAT (978 MHz) Data Path** setting in **CONFIGURE →
   Basic Connection & Data Settings** takes a path of your own, or `off`
   ([#18](https://github.com/hook-365/adsb-aircraft-tracker/issues/18)).
+- **The settings show which paths work.** **CONFIGURE → Basic Connection &
+  Data Settings** now tries your feeder's aircraft list and the UAT paths as
+  it opens and lists each with a ✅ and its aircraft count, or a ❌ and the
+  reason (not found, no answer, not an aircraft list). A UAT path you type is
+  checked before it is saved.
 - **Year built on the closest-aircraft card**, next to the operator, when the
   database has it.
 

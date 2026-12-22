@@ -196,7 +196,8 @@ async def _basic_settings(hass, entry):
     )
 
 
-async def test_option_sets_and_clears_the_path(hass):
+async def test_option_sets_and_clears_the_path(hass, aioclient_mock):
+    serve(aioclient_mock)
     entry = make_entry(hass)
     result = await _basic_settings(hass, entry)
     assert result["step_id"] == "basic_settings"
@@ -215,6 +216,74 @@ async def test_option_sets_and_clears_the_path(hass):
         result["flow_id"], {CONF_DATA_SOURCE: SOURCE_LOCAL}
     )
     assert result["data"][CONF_UAT_PATH] == ""
+
+
+async def test_form_reports_which_paths_answer(hass, aioclient_mock):
+    serve(aioclient_mock)
+    aioclient_mock.get("http://feeder.test:8080/chunks/978.json", status=404)
+    aioclient_mock.get(
+        "http://feeder.test:8080/skyaware978/data/aircraft.json", text="<html>"
+    )
+    entry = make_entry(hass)
+    result = await _basic_settings(hass, entry)
+    report = result["description_placeholders"]["path_report"]
+
+    assert "Paths on feeder.test:8080" in report
+    assert f"✅ Aircraft list: `/data/aircraft.json` ({len(AIRCRAFT)} aircraft)" in report
+    assert "✅ UAT (978 MHz): `/tar1090/chunks/978.json` (3 aircraft)" in report
+    assert "❌ UAT (978 MHz): `/chunks/978.json` (not found (HTTP 404))" in report
+    assert (
+        "❌ UAT (978 MHz): `/skyaware978/data/aircraft.json` "
+        "(answers, but not with an aircraft list)"
+    ) in report
+
+
+async def test_form_report_with_a_dead_feeder_and_uat_off(hass, aioclient_mock):
+    aioclient_mock.get(FEEDER_URL, exc=aiohttp.ClientError("refused"))
+    entry = make_entry(hass, **{CONF_UAT_PATH: "/off"})
+    result = await _basic_settings(hass, entry)
+    report = result["description_placeholders"]["path_report"]
+
+    assert "❌ Aircraft list: `/data/aircraft.json` (no answer)" in report
+    assert "UAT (978 MHz): off, not looked for" in report
+    assert "978.json" not in report
+
+
+async def test_typed_path_that_does_not_answer_is_refused(hass, aioclient_mock):
+    serve(aioclient_mock)
+    aioclient_mock.get("http://feeder.test:8080/wrong/978.json", status=404)
+    aioclient_mock.get("http://feeder.test:8080/chunks/978.json", status=404)
+    aioclient_mock.get(
+        "http://feeder.test:8080/skyaware978/data/aircraft.json", status=404
+    )
+    entry = make_entry(hass)
+    result = await _basic_settings(hass, entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_DATA_SOURCE: SOURCE_LOCAL, CONF_UAT_PATH: "/wrong/978.json"},
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {CONF_UAT_PATH: "uat_not_found"}
+    # The form comes back with the typed path, and the report tries it
+    report = result["description_placeholders"]["path_report"]
+    assert "❌ UAT (978 MHz): `/wrong/978.json` (not found (HTTP 404))" in report
+
+    # "off" is not a path and is stored as typed
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_DATA_SOURCE: SOURCE_LOCAL, CONF_UAT_PATH: "off"},
+    )
+    assert result["data"][CONF_UAT_PATH] == "/off"
+
+
+async def test_adsbfi_only_entry_has_no_path_report(hass):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from custom_components.adsb_aircraft_tracker.const import SOURCE_ADSBFI
+
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_DATA_SOURCE: SOURCE_ADSBFI})
+    entry.add_to_hass(hass)
+    result = await _basic_settings(hass, entry)
+    assert result["description_placeholders"]["path_report"] == ""
+    assert CONF_UAT_PATH not in {str(key) for key in result["data_schema"].schema}
 
 
 # -- auto-discovery ----------------------------------------------------------

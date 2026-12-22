@@ -60,7 +60,7 @@ and uses the first that answers with an aircraft list. A feeder without UAT answ
 - The [logbook](logbook.md) counts them too: the logbook card shows "12 on UAT" next to today's count, the unique-today sensor has a `uat_today` attribute, and the export has a `uat` column. An aircraft counts once it has been heard on 978 MHz only, even if 1090 picks it up later that day.
 - They often send no callsign, registration or type. Those are filled in from the aircraft database where the aircraft is in it.
 - If the 978 list can't be read, or has stopped updating for a minute, you get your 1090 list alone and one warning in the log.
-- **CONFIGURE → Basic Connection & Data Settings → UAT (978 MHz) Data Path** shows which list is in use. Enter a path there if yours is somewhere else, or `off` to never look.
+- **CONFIGURE → Basic Connection & Data Settings** tries the paths as it opens and lists each one with a ✅ and its aircraft count, or a ❌ and why (not found, no answer, not an aircraft list), so you can see what works on your feeder. Under **UAT (978 MHz) Data Path** enter a path if yours is somewhere else (it is checked before it is saved), or `off` to never look.
 
 ## Units
 
