@@ -7,7 +7,7 @@
 
 A comprehensive Home Assistant integration for tracking aircraft using ADSB data from dump1090/tar1090 feeders, or from [adsb.fi](https://adsb.fi) if you have no receiver, with built-in dashboard cards, voice queries and military aircraft alerts.
 
-![ADSB Aircraft Tracker dashboard cards: closest aircraft with its photo and route, receiver stats (tracked, closest, military), the nearest-aircraft list with thumbnails, routes and operators, the military all-clear, and the logbook card](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png)
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The six ADSB cards in Home Assistant's Add card picker, each with a live preview: aircraft tracker, closest aircraft with its photo and route, logbook, military alert, radar and stats" width="720">
 
 ## Features
 
