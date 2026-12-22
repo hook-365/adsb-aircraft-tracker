@@ -81,11 +81,11 @@ The integration ships six dashboard cards. There's nothing to install: they load
 
 Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap any card or row for details.
 
-![ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png)
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png" alt="ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below" width="420">
 
 *The radar card, drawn from sample traffic around Seattle.*
 
-![ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png)
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png" alt="ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records" width="420">
 
 *The logbook card, with the [logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) turned on.*
 

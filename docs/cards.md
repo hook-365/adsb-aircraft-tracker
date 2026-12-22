@@ -27,7 +27,7 @@ photos: thumbnail # optional, see below
 device_id: ...    # optional; the editor fills this in when you pick a tracker
 ```
 
-![ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png)
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png" alt="ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records" width="420">
 
 The logbook card has its own options:
 
@@ -39,7 +39,7 @@ latest_types: 5   # optional, newest types to list (0-10, 0 hides them)
 records: true     # optional, false hides the records
 ```
 
-![ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png)
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png" alt="ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below" width="420">
 
 *Example traffic around Seattle, drawn by the card from sample data.*
 
