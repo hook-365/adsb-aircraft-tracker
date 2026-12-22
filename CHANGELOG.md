@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-22
+
 ### Added
 - **Data source: no receiver needed.** A new **Data source** setting, at
   setup and in **CONFIGURE → Basic Connection & Data Settings**, with four
@@ -440,7 +442,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.0
 [1.15.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.15.0
 [1.14.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.14.0
 [1.13.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.13.0
