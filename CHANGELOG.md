@@ -10,6 +10,55 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Operator in the nearest-aircraft list.** Each aircraft shows its operator
+  on a line of its own, as the closest-aircraft card does; `operator: false`
+  on the card hides it (#20).
+- **Data source: no receiver needed.** A new **Data source** setting, at
+  setup and in **CONFIGURE → Basic Connection & Data Settings**, with four
+  choices: **Local feeder** (the default, as before), **adsb.fi** (the
+  aircraft around your Home Assistant home location from
+  [adsb.fi](https://adsb.fi), no receiver needed), **Local feeder, adsb.fi
+  as fallback** (adsb.fi takes over after three failed polls of your feeder,
+  which is tried again every minute) and **Local feeder + adsb.fi (merged)**
+  (your feeder as usual, plus the aircraft only adsb.fi sees, refreshed on
+  their own **adsb.fi refresh** setting, 30 seconds by default, 10 to 60;
+  your receiver's data always wins). One Home Assistant asks adsb.fi for aircraft
+  at most every 10 seconds and pauses after any refusal. The sensors and
+  cards credit adsb.fi while its data is shown. Their open data is for
+  personal, non-commercial use
+  ([#19](https://github.com/hook-365/adsb-aircraft-tracker/issues/19)).
+- Each aircraft in the sensors' attributes has a `source`: `local`, `adsbfi`
+  or `local+adsbfi`. In the merged mode the nearest-aircraft card marks the
+  ones that only adsb.fi sees.
+- **Radar card.** A sixth dashboard card, **ADSB Radar**
+  (`custom:adsb-radar-card`): the aircraft around your home by bearing and
+  distance, with range rings, trails, and the airports and runways in range
+  (from [OurAirports](https://ourairports.com/data/), shipped with the
+  integration). Tap an aircraft for its details, and the range to zoom
+  between three steps; it shows 150 miles at most. No map tiles and no
+  outside requests. For it, `sensor.adsb_all_aircraft` has two new attributes,
+  `distance_unit` and `distance_limit_mi`.
+
+### Changed
+- **Stats card is quieter.** The Military DB and Notable DB tiles, with their
+  check mark and row count, are gone; a tile appears only if that database
+  failed to load.
+- **Military, emergency squawk and low aircraft alerts are once per visit.**
+  The same aircraft does not alert again until it has been gone for 5
+  minutes, as the overhead alert already worked. Before, an aircraft that
+  dropped out of the list for a single update (the edge of reception) alerted
+  again when it came back. A different emergency code from the same aircraft
+  still alerts at once. This applies with a local feeder too.
+- The `data_source` attribute of `sensor.adsb_all_aircraft` is now `local`,
+  `adsbfi` or `merged`, whichever the last poll used. It was always
+  `ADSB Feeder`.
+- **Logbook:** the furthest record only counts positions from your own
+  receiver, not those from adsb.fi, since it measures your receiver's reach.
+- The callsign lookup now identifies itself with the integration's
+  User-Agent, like the other lookups, with your contact if you set one, and
+  leaves adsb.fi alone while its requests are paused.
+
 ## [1.15.0] - 2026-12-22
 
 ### Added
