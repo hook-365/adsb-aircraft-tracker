@@ -9,6 +9,19 @@ A comprehensive Home Assistant integration for tracking aircraft using ADSB data
 
 <img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The six ADSB cards in Home Assistant's Add card picker, each with a live preview: aircraft tracker, closest aircraft with its photo and route, logbook, military alert, radar and stats" width="720">
 
+## What's new
+
+**1.16.0**
+
+- **No receiver needed.** A new **Data source** setting takes the aircraft around your home from [adsb.fi](https://adsb.fi) instead of a feeder on your network, uses adsb.fi only while your feeder is down, or merges the two. See [Using adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi).
+- **Radar card.** A sixth dashboard card: the aircraft around your home by bearing and distance, with range rings, trails, and the airports and runways in range.
+- **Operator in the nearest-aircraft list**; `operator: false` on the card hides it.
+- **Military, emergency squawk and low aircraft alerts are once per visit**: the same aircraft does not alert again until it has been gone for 5 minutes.
+
+Every release lists its changes in [CHANGELOG.md](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/CHANGELOG.md), newest first.
+The same notes appear on the [GitHub release][releases] and in the Marketplace when it
+offers you the update, so you can see what changed before you install it.
+
 ## Features
 
 - Six built-in [dashboard cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md)
@@ -59,30 +72,20 @@ Everything else (alerts, units, notable aircraft, the logbook, photos) is under 
 
 ## Dashboard cards
 
-The integration ships six dashboard cards. There's nothing to install: they load automatically with the integration. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**. The picker previews each card with your live traffic, photos included; pick one and it's done.
+Six cards load with the integration; there is nothing to install. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**.
 
-![Home Assistant's Add card picker showing four ADSB cards with live previews: the aircraft tracker, closest aircraft, military alert and stats](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/card-picker.png)
+- **ADSB Aircraft Tracker**: the nearest 1–5 aircraft with callsign, route, distance, altitude and operator
+- **ADSB Closest Aircraft**: the closest aircraft in detail, with its photo and route
+- **ADSB Military Alert**: all clear, or a list of the military aircraft detected
+- **ADSB Stats**: tracked aircraft, closest distance and military count
+- **ADSB Radar**: aircraft around your home by bearing and distance, with range rings, trails and nearby airports
+- **ADSB Logbook**: today's count, common and new types, and your records (needs the [logbook](#logbook) turned on)
 
-| Card | Shows |
-|------|-------|
-| **ADSB Aircraft Tracker** (`custom:adsb-aircraft-tracker-card`) | The nearest 1–5 aircraft: callsign, tail, route, distance, altitude, speed and operator, with a military flag and an icon next to military and [notable](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md#notable-aircraft) aircraft. Military and notable aircraft are listed first, even when other aircraft are closer |
-| **ADSB Closest Aircraft** (`custom:adsb-closest-aircraft-card`) | The closest aircraft in detail: photo, type, operator, route with city names, distance, altitude with climb/descent, speed, heading, emergency squawks, and the aircraft's category when it has one |
-| **ADSB Military Alert** (`custom:adsb-military-card`) | A green "all clear", or a red alert listing each military aircraft detected |
-| **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance and military count; notable aircraft count when that option is on. A database tile appears only if the military or notable database failed to load |
-| **ADSB Logbook** (`custom:adsb-logbook-card`) | With the [logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) on: unique aircraft today with a bar per hour, yesterday, the last seven days and your busiest day, the most common types today, the newest types (today's marked **new**), and the furthest and lowest-overhead records |
-| **ADSB Radar** (`custom:adsb-radar-card`) | Aircraft around your home by bearing and distance, north up: range rings in your distance unit out to 150 miles at most, a short trail behind each aircraft, callsign and altitude for the nearest, and the airports and runways in range. Tap an aircraft for its details. No map tiles and no outside requests |
+The cards find your tracker's entities by themselves. See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) for options and YAML.
 
-Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap any card or row for details.
+## Logbook
 
-<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png" alt="ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below" width="420">
-
-*The radar card, drawn from sample traffic around Seattle.*
-
-<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png" alt="ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records" width="420">
-
-*The logbook card, with the [logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) turned on.*
-
-See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) for each card's YAML options, the radar card and [photos on the cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md#photos-on-the-cards).
+The logbook is off by default. Turn it on under **CONFIGURE → Logbook** to keep a local history of the aircraft your receiver has seen: unique aircraft per day, types seen for the first time, and your records. The ADSB Logbook card and the logbook sensors only work while it is on. See [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md).
 
 ## Documentation
 
@@ -96,19 +99,6 @@ See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/mai
 | [Entities and Services](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/entities.md) | Every sensor and its attributes, and the services |
 | [Examples](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/examples.md) | Automations, and dashboards built from Mushroom and standard Home Assistant cards |
 | [Troubleshooting](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/troubleshooting.md) | No aircraft data, notifications not working, database issues |
-
-## What's new
-
-**1.16.0**
-
-- **No receiver needed.** A new **Data source** setting takes the aircraft around your home from [adsb.fi](https://adsb.fi) instead of a feeder on your network, uses adsb.fi only while your feeder is down, or merges the two. See [Using adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi).
-- **Radar card.** A sixth dashboard card: the aircraft around your home by bearing and distance, with range rings, trails, and the airports and runways in range.
-- **Operator in the nearest-aircraft list**; `operator: false` on the card hides it.
-- **Military, emergency squawk and low aircraft alerts are once per visit**: the same aircraft does not alert again until it has been gone for 5 minutes.
-
-Every release lists its changes in [CHANGELOG.md](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/CHANGELOG.md), newest first.
-The same notes appear on the [GitHub release][releases] and in the Marketplace when it
-offers you the update, so you can see what changed before you install it.
 
 ## Troubleshooting
 
