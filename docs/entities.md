@@ -15,7 +15,7 @@ The integration creates the following entities:
 
 #### `sensor.adsb_closest_aircraft`
 - **Value**: Closest aircraft identifier (flight number, tail, or hex)
-- **Attributes**: Complete details of the nearest aircraft (distance, altitude, speed, heading, type, operator, etc.), plus its route (`route_origin`, `route_origin_name`, `route_destination`, `route_destination_name`) when [adsb.im](https://adsb.im) knows it, and its photo (`photo_thumbnail`, `photo_large`, `photo_link`, `photo_photographer`) when [planespotters.net](https://www.planespotters.net) has one. Routes are looked up for every aircraft with a callsign: new callsigns are batched into one request per poll and cached for 4 hours. Private/GA flights usually have no route
+- **Attributes**: Complete details of the nearest aircraft (distance, altitude, speed, heading, type, operator, etc.; `operator` is the airline when the callsign names one, such as "United" for `UAL348`, and the registered owner otherwise, which is always in `owner`), plus its route (`route_origin`, `route_origin_name`, `route_destination`, `route_destination_name`) when [adsb.im](https://adsb.im) knows it, and its photo (`photo_thumbnail`, `photo_large`, `photo_link`, `photo_photographer`) when [planespotters.net](https://www.planespotters.net) has one. Routes are looked up for every aircraft with a callsign: new callsigns are batched into one request per poll and cached for 4 hours. Private/GA flights usually have no route
 - **Use**: Track the aircraft closest to your location
 
 #### `sensor.adsb_nearest_5_aircraft`

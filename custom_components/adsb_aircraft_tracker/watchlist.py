@@ -140,9 +140,11 @@ def match(aircraft: dict[str, Any], watch: Watch) -> str | None:
     type_code = _key(aircraft.get("aircraft_type"))
     if type_code and any(fnmatchcase(type_code, pattern) for pattern in watch.types):
         return "type"
-    operator = _key(aircraft.get("operator"))
-    if operator and operator != "UNKNOWN" and any(
-        entry in operator for entry in watch.operators
-    ):
-        return "operator"
+    # The airline flying it or the registered owner: either may be watched
+    for field in ("operator", "owner"):
+        operator = _key(aircraft.get(field))
+        if operator and operator != "UNKNOWN" and any(
+            entry in operator for entry in watch.operators
+        ):
+            return "operator"
     return None

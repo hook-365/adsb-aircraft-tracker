@@ -67,7 +67,7 @@ Details:
 Two more fields catch aircraft you can't list one by one:
 
 - **Watched Aircraft Types** takes ICAO type codes, e.g. `B52, C17, A388`. Every aircraft of that type alerts, whichever tail number it has. End a code with a star for everything that starts that way: `B74*` is every 747. The type code is what your feeder's map shows as the aircraft type.
-- **Watched Operators** takes owner or operator names, e.g. `NASA, Air Force`. An entry matches when it is part of the operator name, in any case: `air force` matches `United States Air Force`. Where the feeder sends no operator, the registered owner from the downloaded aircraft database is used, so this works with every feeder.
+- **Watched Operators** takes owner or operator names, e.g. `NASA, Air Force`. Both the airline shown for a flight ("United") and the aircraft's registered owner are checked. An entry matches when it is part of the operator name, in any case: `air force` matches `United States Air Force`. Where the feeder sends no operator, the registered owner from the downloaded aircraft database is used, so this works with every feeder.
 
 A common type or a big airline alerts for every one of them, once per visit each. Start narrow.
 
@@ -145,7 +145,7 @@ Put these in curly braces and they are filled in for each aircraft:
 | `{tail}` | tail number / registration |
 | `{hex}` | ICAO hex code |
 | `{type}` | aircraft type, e.g. Boeing 737-800 |
-| `{operator}` | owner or operator |
+| `{operator}` | the airline when the callsign names one, else the registered owner |
 | `{altitude}` | altitude as a number in your chosen [units](configuration.md#units), e.g. 3,000 |
 | `{altitude_unit}` | unit of the altitude: ft or m |
 | `{speed}` | ground speed as a number in your chosen units |

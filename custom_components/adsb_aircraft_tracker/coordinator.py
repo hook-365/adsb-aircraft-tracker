@@ -7,6 +7,7 @@ import gzip
 import io
 import json
 import logging
+import re
 import math
 import os
 from array import array
@@ -35,6 +36,7 @@ from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 # three" of collection per request (hook-365/adsb-aircraft-tracker#7).
 ROUTE_LOOKUP_BATCH_WINDOW = timedelta(minutes=2)
 from .const import (
+    AIRLINE_CODE_MAP,
     CONF_UAT_PATH,
     UAT_MAX_AGE,
     UAT_OFF,
@@ -134,6 +136,18 @@ AIRCRAFT_SOURCE_BOTH = f"{SOURCE_LOCAL}+{SOURCE_ADSBFI}"
 _RAW_SOURCE = "_source"
 _RAW_POSITION_SOURCE = "_position_source"
 _RAW_UAT = "_uat"
+# An airline callsign: the ICAO airline code, then the flight number
+_AIRLINE_CALLSIGN = re.compile(r"^([A-Z]{3})\d")
+
+
+def airline_from_callsign(callsign: str | None) -> str | None:
+    """Name of the airline flying under this callsign, when it is a known one.
+
+    Airliners are usually registered to a bank or a leasing trust, so the
+    callsign says who operates the flight better than the registry does.
+    """
+    match = _AIRLINE_CALLSIGN.match((callsign or "").strip().upper())
+    return AIRLINE_CODE_MAP.get(match.group(1)) if match else None
 
 
 def add_uat_aircraft(
@@ -1327,6 +1341,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 plane.get("desc") or known.description or "Unknown aircraft"
             )
         
+        owner = plane.get("ownOp") or known.operator
+
         return {
             # Basic identifiers
             "hex": plane.get("hex"),
@@ -1340,7 +1356,9 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             "weight_class": type_info.get("weight_class", "Unknown"),
             "engine_count": type_info.get("engine_count", "Unknown"),
             "engine_type": type_info.get("engine_type", "Unknown"),
-            "operator": plane.get("ownOp") or known.operator,
+            # The airline when the callsign names one, else the registered owner
+            "operator": airline_from_callsign(plane.get("flight")) or owner,
+            "owner": owner,
             "year": plane.get("year") or known.year,
             
             # Position and movement

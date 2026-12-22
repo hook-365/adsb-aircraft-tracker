@@ -10,6 +10,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Operator is the airline, not the bank.** Airliners are usually registered
+  to a bank or a leasing trust, so a United flight could show "WILMINGTON
+  TRUST CO TRUSTEE". When the callsign starts with a known airline code
+  (`UAL348`), the operator on the cards, in notifications and in the sensors
+  is now that airline ("United"); about 90 airlines are known. Other aircraft
+  keep the registered owner, which is also in a new `owner` attribute.
+  Watched operators match either one. Suggested by @maxhayim
+  ([#19](https://github.com/hook-365/adsb-aircraft-tracker/issues/19)).
+
 ## [1.16.1] - 2026-12-22
 
 ### Added
