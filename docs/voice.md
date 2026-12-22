@@ -77,6 +77,7 @@ All voice responses are formatted for natural text-to-speech pronunciation:
 - Voice queries that match a sentence go directly through intent recognition, without the LLM conversation agent
 - With an LLM conversation agent (Home Assistant 2026.8+), the same intents are also offered to the model as Assist API tools, with descriptions written to help it pick the right one. Answers are identical to the sentence path. HA stopped exposing intents to LLMs automatically in 2026.8, so this needs version 1.5.0 or newer of this integration
 - Flight route data (origin/destination) is fetched from [adsb.im](https://adsb.im) and cached for 4 hours
+- When your feeder has no callsign, operator or specific type for an aircraft you ask about (common for MLAT-only contacts), it is looked up at [adsb.fi](https://adsb.fi), then [airplanes.live](https://airplanes.live): one request per aircraft, cached for 30 seconds. adsb.fi's [open data](https://github.com/adsbfi/opendata) is for personal, non-commercial use.
 - Aircraft photos are fetched from [planespotters.net](https://www.planespotters.net) (nearest five + military) and cached for 24 hours
 - Aircraft type filtering uses ICAO engine type, category, and description keyword matching
 - Military detection uses the tar1090-db verified database (same as notification system)

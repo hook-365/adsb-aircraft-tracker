@@ -129,6 +129,10 @@ This integration uses the following open-source databases and APIs:
 - **[plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)** by sdr-enthusiasts and its contributors - the police, air ambulance, government, firefighting and coast guard aircraft behind the optional notable-aircraft groups. Made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/); the integration downloads it to your Home Assistant at runtime and does not redistribute it
 - **ICAO Aircraft Types Database** - Comprehensive aircraft type information for 85,000+ aircraft models
 - **[adsb.im](https://adsb.im)** - Flight route API for origin/destination airport lookups
+- **[adsb.fi](https://adsb.fi)** - the aircraft list when adsb.fi is your data source, alone, as fallback or merged with your feeder, and the callsign, operator and type lookup behind voice answers when your feeder lacks them. Their [open data](https://github.com/adsbfi/opendata) is for personal, non-commercial use; wherever it is shown, the sensors and cards say **Data from adsb.fi** with a link to their home page
+- **[airplanes.live](https://airplanes.live)** - second source for that lookup
+- **[planespotters.net](https://www.planespotters.net)** - aircraft photos, each credited to its photographer with a link to the photo page
+- **[OurAirports](https://ourairports.com/data/)** - the airports and runways on the radar card (public domain)
 
 The logbook (unique aircraft per day, types seen, records) was proposed and written by [@the-cyberspace](https://github.com/the-cyberspace) ([#14](https://github.com/hook-365/adsb-aircraft-tracker/issues/14)), along with the fix for automatic units on metric systems.
 
