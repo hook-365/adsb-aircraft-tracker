@@ -11,9 +11,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Operator in the nearest-aircraft list.** Each aircraft shows its operator
-  on a line of its own, as the closest-aircraft card does; `operator: false`
-  on the card hides it (#20).
 - **Data source: no receiver needed.** A new **Data source** setting, at
   setup and in **CONFIGURE → Basic Connection & Data Settings**, with four
   choices: **Local feeder** (the default, as before), **adsb.fi** (the
@@ -39,6 +36,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   between three steps; it shows 150 miles at most. No map tiles and no
   outside requests. For it, `sensor.adsb_all_aircraft` has two new attributes,
   `distance_unit` and `distance_limit_mi`.
+- **Operator in the nearest-aircraft list.** Each aircraft shows its operator
+  on a line of its own, as the closest-aircraft card does; `operator: false`
+  on the card hides it (#20).
 
 ### Changed
 - **Stats card is quieter.** The Military DB and Notable DB tiles, with their
