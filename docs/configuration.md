@@ -47,13 +47,20 @@ If you can run a receiver, please [feed adsb.fi](https://adsb.fi): the data exis
 
 Some US feeders have a second receiver for 978 MHz (UAT), which small general-aviation aircraft use below 18,000 ft. Where that receiver feeds readsb (ultrafeeder, adsb.im images), its aircraft are already in the list and there is nothing to set.
 
-With a PiAware-style setup (dump1090-fa and dump978-fa side by side, tar1090 showing both through `ENABLE_978=yes`), tar1090 keeps the 978 list in a file of its own. To add it, set **CONFIGURE → Basic Connection & Data Settings → UAT (978 MHz) Data Path** to that file's path on the same host and port as your feeder, usually `/tar1090/chunks/978.json`. If your data path is `/tar1090/data/aircraft.json`, that is the one.
+With a PiAware-style setup (dump1090-fa and dump978-fa side by side, tar1090 showing both through `ENABLE_978=yes`), the 978 aircraft are in a list of their own. The integration finds it by itself: once at each start, after your feeder first answers, it looks on the same host and port for
 
-- Each poll reads both lists. An aircraft heard on both frequencies keeps its 1090 MHz record.
+1. `/tar1090/chunks/978.json` (tar1090's copy, PiAware-style installs)
+2. `/chunks/978.json` (tar1090 at the root, as in containers)
+3. `/skyaware978/data/aircraft.json` (dump978-fa's SkyAware978)
+
+and uses the first that answers with an aircraft list. A feeder without UAT answers "not found" three times and is not asked again until the next start.
+
+- Each poll then reads both lists. An aircraft heard on both frequencies keeps its 1090 MHz record.
 - UAT aircraft are marked **UAT** in the nearest-aircraft list, have `uat: true` in the sensors' attributes, and are counted in a **UAT** tile on the stats card and in the `uat_count` attribute of `sensor.adsb_all_aircraft`.
+- The [logbook](logbook.md) counts them too: the logbook card shows "12 on UAT" next to today's count, the unique-today sensor has a `uat_today` attribute, and the export has a `uat` column. An aircraft counts once it has been heard on 978 MHz only, even if 1090 picks it up later that day.
 - They often send no callsign, registration or type. Those are filled in from the aircraft database where the aircraft is in it.
 - If the 978 list can't be read, or has stopped updating for a minute, you get your 1090 list alone and one warning in the log.
-- Leave the field blank to turn it off.
+- **CONFIGURE → Basic Connection & Data Settings → UAT (978 MHz) Data Path** shows which list is in use. Enter a path there if yours is somewhere else, or `off` to never look.
 
 ## Units
 

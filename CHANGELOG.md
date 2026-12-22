@@ -11,14 +11,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **UAT (978 MHz) aircraft.** If your feeder also has a 978 MHz receiver that
-  tar1090 shows (`ENABLE_978`), a new **UAT (978 MHz) Data Path** setting in
-  **CONFIGURE → Basic Connection & Data Settings** reads tar1090's copy of
-  that list, usually `/tar1090/chunks/978.json`, and adds those aircraft to
-  yours. They get registration, type and operator from the aircraft database
-  like any other, are marked **UAT** in the nearest-aircraft list and
-  `uat: true` in the sensors' attributes, and the stats card counts them.
-  Off unless you fill the path in
+- **UAT (978 MHz) aircraft.** If your feeder also has a 978 MHz receiver whose
+  aircraft are in a list of their own (PiAware with dump978-fa, tar1090 with
+  `ENABLE_978`), that list is now found automatically and added to yours:
+  tar1090's copy (`/tar1090/chunks/978.json` or `/chunks/978.json`) and
+  SkyAware978 are looked for once at start. The aircraft get registration,
+  type and operator from the aircraft database like any other, are marked
+  **UAT** in the nearest-aircraft list and `uat: true` in the sensors'
+  attributes, and are counted on the stats card and in the logbook ("12 on
+  UAT" next to today's count; `uat_today` on the sensor; a `uat` column in
+  the export). A new **UAT (978 MHz) Data Path** setting in **CONFIGURE →
+  Basic Connection & Data Settings** takes a path of your own, or `off`
   ([#18](https://github.com/hook-365/adsb-aircraft-tracker/issues/18)).
 - **Year built on the closest-aircraft card**, next to the operator, when the
   database has it.

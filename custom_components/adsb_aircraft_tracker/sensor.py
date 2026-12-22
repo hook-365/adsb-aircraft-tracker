@@ -635,6 +635,8 @@ class ADSBLogbookUniqueTodaySensor(ADSBLogbookSensorBase):
             "busiest_day": busiest[0] if busiest else None,
             "busiest_day_count": busiest[1] if busiest else None,
             "logging_since": logbook.start_day.isoformat(),
+            # Of today's aircraft, those heard on 978 MHz (UAT) only
+            "uat_today": logbook.uat_today,
             "top_types": [
                 {
                     "aircraft_type": type_code,

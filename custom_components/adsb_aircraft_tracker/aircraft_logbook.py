@@ -36,7 +36,7 @@ from .geo import distance_and_bearing
 
 _LOGGER = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2 added sightings.uat
 
 # "Lowest overhead" only counts aircraft this close (miles, ~3 km)
 OVERHEAD_RADIUS_MI = 2.0
@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS sightings (
     min_altitude_ft INTEGER,
     category TEXT,
     derived_position INTEGER NOT NULL DEFAULT 0,
+    uat INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, hex)
 );
 CREATE TABLE IF NOT EXISTS types (
@@ -128,6 +129,7 @@ class Sighting:
     min_altitude_ft: int | None = None
     category: str | None = None
     derived_position: bool = False
+    uat: bool = False  # heard on 978 MHz only, at least once that day
 
 
 @dataclass
@@ -216,8 +218,14 @@ class Logbook:
         loaded = _Loaded()
         with self._db() as db:
             db.executescript(_SCHEMA)
+            # Files from schema 1 have no uat column
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sightings)")}
+            if "uat" not in columns:
+                db.execute(
+                    "ALTER TABLE sightings ADD COLUMN uat INTEGER NOT NULL DEFAULT 0"
+                )
             db.execute(
-                "INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
+                "INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
             )
             db.execute(
@@ -230,10 +238,12 @@ class Logbook:
             for row in db.execute(
                 "SELECT hex, first_seen, last_seen, hours, callsign, registration,"
                 " type_code, min_distance_mi, min_altitude_ft, category,"
-                " derived_position FROM sightings WHERE day = ?",
+                " derived_position, uat FROM sightings WHERE day = ?",
                 (today.isoformat(),),
             ):
-                loaded.today[row[0]] = Sighting(*row[:10], bool(row[10]))
+                loaded.today[row[0]] = Sighting(
+                    *row[:10], bool(row[10]), bool(row[11])
+                )
             for row in db.execute(
                 "SELECT type_code, first_seen, hex, registration, callsign,"
                 " announced FROM types"
@@ -340,6 +350,7 @@ class Logbook:
             sighting.category = aircraft.get("alert_category") or sighting.category
             derived = bool(aircraft.get("position_derived"))
             sighting.derived_position = sighting.derived_position or derived
+            sighting.uat = sighting.uat or bool(aircraft.get("uat"))
             distance = aircraft.get("distance_mi")
             if distance is not None and (
                 sighting.min_distance_mi is None or distance < sighting.min_distance_mi
@@ -495,7 +506,10 @@ class Logbook:
         with self._db() as db:
             for day, rows in groups:
                 db.executemany(
-                    "INSERT INTO sightings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+                    "INSERT INTO sightings (day, hex, first_seen, last_seen, hours,"
+                    " callsign, registration, type_code, min_distance_mi,"
+                    " min_altitude_ft, category, derived_position, uat)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
                     " ON CONFLICT(day, hex) DO UPDATE SET"
                     " last_seen=excluded.last_seen, hours=excluded.hours,"
                     " callsign=excluded.callsign, registration=excluded.registration,"
@@ -503,13 +517,14 @@ class Logbook:
                     " min_distance_mi=excluded.min_distance_mi,"
                     " min_altitude_ft=excluded.min_altitude_ft,"
                     " category=excluded.category,"
-                    " derived_position=excluded.derived_position",
+                    " derived_position=excluded.derived_position,"
+                    " uat=excluded.uat",
                     [
                         (
                             day, s.hex, s.first_seen, s.last_seen, s.hours,
                             s.callsign, s.registration, s.type_code,
                             s.min_distance_mi, s.min_altitude_ft, s.category,
-                            int(s.derived_position),
+                            int(s.derived_position), int(s.uat),
                         )
                         for s in rows
                     ],
@@ -565,11 +580,12 @@ class Logbook:
                     "min_altitude_ft": row[9],
                     "category": row[10],
                     "derived_position": bool(row[11]),
+                    "uat": bool(row[12]),
                 }
                 for row in db.execute(
                     "SELECT day, hex, first_seen, last_seen, hours, callsign,"
                     " registration, type_code, min_distance_mi, min_altitude_ft,"
-                    " category, derived_position FROM sightings WHERE day >= ?"
+                    " category, derived_position, uat FROM sightings WHERE day >= ?"
                     " ORDER BY day, first_seen, hex",
                     (since.isoformat() if since else "",),
                 )
@@ -679,6 +695,11 @@ class Logbook:
     @property
     def unique_today(self) -> int:
         return len(self.today)
+
+    @property
+    def uat_today(self) -> int:
+        """Today's airframes heard on 978 MHz (UAT) only, at least once."""
+        return sum(1 for sighting in self.today.values() if sighting.uat)
 
     def unique_per_hour(self) -> list[int]:
         """Unique airframes per local hour of today (24 numbers)."""

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 
 import aiohttp
+import pytest
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.adsb_aircraft_tracker.const import (
@@ -214,3 +215,108 @@ async def test_option_sets_and_clears_the_path(hass):
         result["flow_id"], {CONF_DATA_SOURCE: SOURCE_LOCAL}
     )
     assert result["data"][CONF_UAT_PATH] == ""
+
+
+# -- auto-discovery ----------------------------------------------------------
+ROOT_UAT_URL = "http://feeder.test:8080/chunks/978.json"
+SKYAWARE_UAT_URL = "http://feeder.test:8080/skyaware978/data/aircraft.json"
+
+
+def serve_candidates(aioclient_mock, found: str | None) -> None:
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(AIRCRAFT_DB_URL, content=AIRCRAFT_DB)
+    aioclient_mock.get(FEEDER_URL, text=feeder_json())
+    for url in (UAT_URL, ROOT_UAT_URL, SKYAWARE_UAT_URL):
+        if url == found:
+            aioclient_mock.get(url, text=uat_json())
+        else:
+            aioclient_mock.get(url, status=404)
+
+
+def requests_to(aioclient_mock, url: str) -> int:
+    return sum(1 for call in aioclient_mock.mock_calls if str(call[1]) == url)
+
+
+@pytest.mark.uat_discovery
+@pytest.mark.parametrize("found", [UAT_URL, ROOT_UAT_URL, SKYAWARE_UAT_URL])
+async def test_blank_path_finds_the_978_list(hass, feeder, aioclient_mock, found):
+    serve_candidates(aioclient_mock, found)
+    entry = await setup_entry(hass)
+    coordinator = coordinator_of(hass, entry)
+    await coordinator.async_refresh()
+
+    assert coordinator.uat_url == found
+    assert coordinator.uat_path == found.removeprefix("http://feeder.test:8080")
+    assert coordinator.data["uat_count"] == 2
+
+
+@pytest.mark.uat_discovery
+async def test_nothing_found_is_looked_for_once(hass, feeder, aioclient_mock):
+    serve_candidates(aioclient_mock, None)
+    entry = await setup_entry(hass)
+    coordinator = coordinator_of(hass, entry)
+    for _ in range(3):
+        await coordinator.async_refresh()
+
+    assert coordinator.uat_url is None and coordinator.uat_path is None
+    assert coordinator.data["uat_count"] is None
+    for url in (UAT_URL, ROOT_UAT_URL, SKYAWARE_UAT_URL):
+        assert requests_to(aioclient_mock, url) == 1
+
+
+@pytest.mark.uat_discovery
+async def test_a_200_that_is_not_an_aircraft_list_is_not_taken(hass, feeder, aioclient_mock):
+    serve_candidates(aioclient_mock, None)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(AIRCRAFT_DB_URL, content=AIRCRAFT_DB)
+    aioclient_mock.get(FEEDER_URL, text=feeder_json())
+    aioclient_mock.get(UAT_URL, text="<html>tar1090</html>")
+    aioclient_mock.get(ROOT_UAT_URL, text='{"hello": 1}')
+    aioclient_mock.get(SKYAWARE_UAT_URL, exc=aiohttp.ClientError("refused"))
+    entry = await setup_entry(hass)
+    coordinator = coordinator_of(hass, entry)
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success
+    assert coordinator.uat_url is None
+
+
+@pytest.mark.uat_discovery
+async def test_off_never_looks(hass, feeder, aioclient_mock):
+    serve_candidates(aioclient_mock, UAT_URL)
+    entry = await setup_entry(hass, **{CONF_UAT_PATH: "/off"})
+    coordinator = coordinator_of(hass, entry)
+    await coordinator.async_refresh()
+
+    assert coordinator.uat_url is None
+    for url in (UAT_URL, ROOT_UAT_URL, SKYAWARE_UAT_URL):
+        assert requests_to(aioclient_mock, url) == 0
+
+
+@pytest.mark.uat_discovery
+async def test_set_path_is_used_without_looking(hass, feeder, aioclient_mock):
+    serve_candidates(aioclient_mock, SKYAWARE_UAT_URL)
+    entry = await setup_entry(
+        hass, **{CONF_UAT_PATH: "/skyaware978/data/aircraft.json"}
+    )
+    coordinator = coordinator_of(hass, entry)
+    await coordinator.async_refresh()
+
+    assert coordinator.uat_url == SKYAWARE_UAT_URL
+    assert requests_to(aioclient_mock, UAT_URL) == 0
+    assert requests_to(aioclient_mock, ROOT_UAT_URL) == 0
+
+
+@pytest.mark.uat_discovery
+async def test_adsbfi_only_entry_never_looks(hass, aioclient_mock):
+    from custom_components.adsb_aircraft_tracker.const import SOURCE_ADSBFI
+    from custom_components.adsb_aircraft_tracker.coordinator import (
+        ADSBDataUpdateCoordinator,
+    )
+    from datetime import timedelta
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_DATA_SOURCE: SOURCE_ADSBFI})
+    coordinator = ADSBDataUpdateCoordinator(hass, entry, timedelta(seconds=10))
+    assert coordinator._uat_discovery_pending is False
+    assert coordinator.uat_url is None

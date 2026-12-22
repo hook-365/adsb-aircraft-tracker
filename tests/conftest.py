@@ -87,6 +87,16 @@ def no_frontend():
 
 
 @pytest.fixture(autouse=True)
+def no_uat_discovery(request, monkeypatch):
+    """Tests don't look for a 978 MHz list unless marked `uat_discovery`."""
+    if "uat_discovery" not in request.keywords:
+        monkeypatch.setattr(
+            "custom_components.adsb_aircraft_tracker.coordinator.UAT_PATH_CANDIDATES", ()
+        )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def config_dir(hass, tmp_path):
     """Give every test its own config directory (the logbook writes there)."""
     hass.config.config_dir = str(tmp_path)

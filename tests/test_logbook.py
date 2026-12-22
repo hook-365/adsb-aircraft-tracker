@@ -614,3 +614,66 @@ def test_clear_everything_starts_over(logbook, path):
 )
 def test_position_is_derived(raw, derived):
     assert position_is_derived(raw) is derived
+
+
+# -- UAT (978 MHz) ----------------------------------------------------------
+def test_uat_aircraft_are_counted_and_kept(logbook, path):
+    logbook.observe([plane("a00001"), plane("a00002", uat=True)], DAY1)
+    # Heard on 1090 later the same day: it still counts as heard on UAT
+    logbook.observe([plane("a00002", uat=False)], DAY1 + timedelta(minutes=5))
+
+    assert logbook.unique_today == 2
+    assert logbook.uat_today == 1
+
+    flush(logbook)
+    assert rows(path, "SELECT hex, uat FROM sightings ORDER BY hex") == [
+        ("a00001", 0), ("a00002", 1),
+    ]
+    again = Logbook(path, retention_days=90, baseline_days=3)
+    again.load(DAY1 + timedelta(hours=1))
+    assert again.uat_today == 1
+    assert again.today["a00002"].uat is True
+
+
+def test_file_from_before_the_uat_column_is_upgraded(path):
+    os.makedirs(os.path.dirname(path))
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+        INSERT INTO meta VALUES ('schema_version', '1');
+        INSERT INTO meta VALUES ('start_day', '2026-05-20');
+        CREATE TABLE sightings (
+            day TEXT NOT NULL, hex TEXT NOT NULL, first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL, hours INTEGER NOT NULL, callsign TEXT,
+            registration TEXT, type_code TEXT, min_distance_mi REAL,
+            min_altitude_ft INTEGER, category TEXT,
+            derived_position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (day, hex)
+        );
+        INSERT INTO sightings VALUES
+            ('2026-06-01', 'a00009', 1, 2, 1024, 'OLD1', 'N9', 'C172', 5.0, 900, NULL, 0);
+    """)
+    db.commit()
+    db.close()
+
+    book = Logbook(path, retention_days=90, baseline_days=3)
+    book.load(DAY1)
+    assert book.ready
+    assert book.start_day.isoformat() == "2026-05-20"
+    assert book.today["a00009"].callsign == "OLD1"
+    assert book.today["a00009"].uat is False
+    assert rows(path, "SELECT value FROM meta WHERE key='schema_version'") == [("2",)]
+
+    book.observe([plane("a00009", uat=True)], DAY1)
+    flush(book)
+    assert rows(path, "SELECT callsign, uat FROM sightings") == [("TEST1", 1)]
+    # Loading again doesn't try to add the column twice
+    Logbook(path, retention_days=90, baseline_days=3).load(DAY1)
+
+
+def test_export_has_the_uat_flag(logbook, tmp_path):
+    logbook.observe([plane("a00002", uat=True)], DAY1)
+    flush(logbook)
+    result = logbook.export(str(tmp_path / "out"), "book", "json", None, None)
+    with open(result["files"][0], encoding="utf-8") as handle:
+        assert json.load(handle)["sightings"][0]["uat"] is True

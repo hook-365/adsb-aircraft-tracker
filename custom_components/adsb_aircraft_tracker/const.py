@@ -88,6 +88,16 @@ CONF_ONLINE_INTERVAL = "online_interval"
 # aircraft.json. Blank = not read.
 CONF_UAT_PATH = "uat_path"
 UAT_SUGGESTED_PATH = "/tar1090/chunks/978.json"
+# With no path set these are tried once, after the feeder first answers:
+# tar1090 under /tar1090 (PiAware-style installs), tar1090 at the root
+# (containers), then dump978-fa's own SkyAware978
+UAT_PATH_CANDIDATES = (
+    UAT_SUGGESTED_PATH,
+    "/chunks/978.json",
+    "/skyaware978/data/aircraft.json",
+)
+# Typed in place of a path: never look for a UAT list
+UAT_OFF = "off"
 # A 978 list this much older or newer than the feeder's own is left out
 UAT_MAX_AGE = 60
 DEFAULT_ONLINE_INTERVAL = 30

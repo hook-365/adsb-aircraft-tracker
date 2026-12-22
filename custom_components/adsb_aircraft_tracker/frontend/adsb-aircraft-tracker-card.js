@@ -746,7 +746,7 @@ class AdsbLogbookCard extends AdsbBaseCard {
           <div class="muted">${a.logging_since ? `since ${esc(localDay(a.logging_since).toLocaleDateString(lang, { month: "short", day: "numeric", year: "numeric" }))}` : ""}</div>
         </div>
         <div class="today" data-entity="${esc(today.entity_id)}">
-          <span class="big">${esc(num(today.state))}</span><span class="muted">aircraft today</span>
+          <span class="big">${esc(num(today.state))}</span><span class="muted">aircraft today${Number(a.uat_today) > 0 ? ` · ${esc(num(a.uat_today))} on UAT` : ""}</span>
         </div>
         <div class="bars" data-entity="${esc(today.entity_id)}">${bars}</div>
         <div class="axis"><span>${esc(hourLabel(0))}</span><span>${esc(hourLabel(6))}</span><span>${esc(hourLabel(12))}</span><span>${esc(hourLabel(18))}</span><span>${esc(hourLabel(23))}</span></div>

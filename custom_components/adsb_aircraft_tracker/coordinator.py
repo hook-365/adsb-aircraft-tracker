@@ -37,6 +37,8 @@ ROUTE_LOOKUP_BATCH_WINDOW = timedelta(minutes=2)
 from .const import (
     CONF_UAT_PATH,
     UAT_MAX_AGE,
+    UAT_OFF,
+    UAT_PATH_CANDIDATES,
     DOMAIN,
     ADSBFI_ATTRIBUTION,
     ADSBFI_GLOBE_URL,
@@ -401,10 +403,14 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         )
 
         # tar1090's 978 MHz (UAT) list on the same feeder, when one is set
+        # (blank = look for it once, "off" = never)
         uat_path = (config.get(CONF_UAT_PATH) or "").strip()
+        uat_off = uat_path.strip("/").lower() == UAT_OFF
         self.uat_url: str | None = (
-            f"http://{self.adsb_host}:{self.adsb_port}/{uat_path.lstrip('/')}"
-            if self.adsb_host and uat_path else None
+            self._feeder_url(uat_path) if uat_path and not uat_off else None
+        )
+        self._uat_discovery_pending = bool(
+            self.adsb_host and not uat_path and UAT_PATH_CANDIDATES
         )
         self._uat_failed = False
 
@@ -766,6 +772,47 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             fetched if isinstance(fetched, (int, float)) else self._monotonic()
         )
 
+    def _feeder_url(self, path: str) -> str | None:
+        """URL of another file on the feeder's host and port."""
+        if not self.adsb_host:
+            return None
+        return f"http://{self.adsb_host}:{self.adsb_port}/{path.strip().lstrip('/')}"
+
+    @property
+    def uat_path(self) -> str | None:
+        """Path of the UAT list in use (set or discovered), if any."""
+        if not self.uat_url:
+            return None
+        return "/" + self.uat_url.split("/", 3)[3]
+
+    async def _async_discover_uat(self) -> None:
+        """Look once for a 978 MHz list next to the feeder's own.
+
+        Runs after the feeder has answered, so these are quick requests to a
+        host that is up; a feeder without UAT answers each with a 404.
+        """
+        self._uat_discovery_pending = False
+        session = async_get_clientsession(self.hass)
+        for path in UAT_PATH_CANDIDATES:
+            url = self._feeder_url(path)
+            if url == self.adsb_url:
+                continue
+            try:
+                async with asyncio.timeout(3):
+                    async with session.get(url) as response:
+                        if response.status != 200:
+                            continue
+                        found = await response.json(content_type=None)
+            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+                continue
+            if isinstance(found, dict) and isinstance(found.get("aircraft"), list):
+                self.uat_url = url
+                _LOGGER.info(
+                    "Found a UAT (978 MHz) aircraft list at %s; adding it to "
+                    "the feeder's", url,
+                )
+                return
+
     async def _async_add_uat(self, data: dict[str, Any]) -> dict[str, Any]:
         """Add the 978 MHz list to a local poll. A failure only costs UAT."""
         try:
@@ -919,8 +966,11 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch aircraft data from the ADSB source and process it."""
         data, source = await self._async_fetch()
-        if self.uat_url and source == SOURCE_LOCAL:
-            data = await self._async_add_uat(data)
+        if source == SOURCE_LOCAL:
+            if self._uat_discovery_pending:
+                await self._async_discover_uat()
+            if self.uat_url:
+                data = await self._async_add_uat(data)
         if self.data_source == SOURCE_MERGED and source == SOURCE_LOCAL:
             data, source = self._merge_online(data)
         self.active_source = source

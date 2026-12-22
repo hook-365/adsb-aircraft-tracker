@@ -774,6 +774,9 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
         )
 
         current_uat = current_options.get(CONF_UAT_PATH, "")
+        # What the running tracker found by itself, for the field's help text
+        running = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
+        found_uat = getattr(running.get("coordinator"), "uat_path", None)
 
         if user_input is not None:
             if has_host:
@@ -833,6 +836,7 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 **ADSBFI_PLACEHOLDERS,
                 "distance_unit": units.distance_name,
                 "uat_path": UAT_SUGGESTED_PATH,
+                "uat_found": found_uat or "none",
                 **INTERVAL_PLACEHOLDERS,
             },
         )
