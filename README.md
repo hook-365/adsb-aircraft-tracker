@@ -9,7 +9,7 @@
 
 Track the aircraft around your home in Home Assistant, from your own dump1090/tar1090 feeder or from [adsb.fi](https://adsb.fi) if you have no receiver. Built-in dashboard cards, alerts for the aircraft you care about, and voice queries.
 
-<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The seven ADSB cards in Home Assistant's Add card picker, each with a live preview: aircraft tracker, closest aircraft with its photo and route, logbook, logbook browser, military alert, radar and stats" width="720">
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The seven ADSB cards in Home Assistant's Add card picker, each with a live preview: aircraft tracker, closest aircraft with its photo and route, logbook, logbook browser, military alert, radar, and stats with the receiver's message rate, signal, noise and gain. An eighth tile shows the details that open when you tap an aircraft: photo, operator, route, live figures and logbook history" width="720">
 
 ## What's new
 
