@@ -9,7 +9,7 @@
 
 Track the aircraft around your home in Home Assistant, from your own dump1090/tar1090 feeder or from [adsb.fi](https://adsb.fi) if you have no receiver. Built-in dashboard cards, alerts for the aircraft you care about, and voice queries.
 
-<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The seven ADSB cards in Home Assistant's Add card picker, each with a live preview: aircraft tracker, closest aircraft with its photo and route, logbook, logbook browser, military alert, radar, and stats with the receiver's message rate, signal, noise and gain. An eighth tile shows the details that open when you tap an aircraft: photo, operator, route, live figures and logbook history" width="720">
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The seven ADSB cards in Home Assistant's Add card picker, each with a live preview: aircraft tracker, closest aircraft with its photo and route, logbook, logbook browser, military alert, radar and stats. Two more tiles show the receiver sensors as a panel with message rate and max range graphs, and the details that open when you tap an aircraft: photo, operator, route, live figures and logbook history" width="720">
 
 ## What's new
 
@@ -17,7 +17,10 @@ Track the aircraft around your home in Home Assistant, from your own dump1090/ta
 
 - **Aircraft details.** Tap an aircraft on any card for its photo, operator and owner, route, live figures and the days you have seen it. See [Aircraft details](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md#aircraft-details).
 - **Logbook Browser card.** Search everything the logbook holds by callsign, tail, hex or type.
-- **Receiver health sensors.** Message rate, signal, noise, strong signals and gain from your feeder's `stats.json`, with a receiver line on the stats card. See [Receiver sensors](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/entities.md#receiver-sensors).
+- **Receiver health sensors.** Message rate, signal, noise, strong signals, gain, dropped samples and max range from your feeder's `stats.json`, read once a minute, ready to graph. Nothing to set up. See [Receiver sensors](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/entities.md#receiver-sensors).
+- **Receiver line on the stats card**: message rate, signal, noise, strong signals and gain.
+- **The settings show whether receiver stats were found**, with the other feeder paths.
+- **Tapping an aircraft opens its details, not the sensor.** Set `tap: more-info` on a card to keep the old behaviour.
 
 **1.16.2**
 
