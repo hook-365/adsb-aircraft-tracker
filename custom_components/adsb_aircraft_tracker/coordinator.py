@@ -35,6 +35,11 @@ from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 # request. adsb.im (a one-person hobby service) asked for "a minute or
 # three" of collection per request (hook-365/adsb-aircraft-tracker#7).
 ROUTE_LOOKUP_BATCH_WINDOW = timedelta(minutes=2)
+from .receiver_stats import (
+    RECEIVER_STATS_INTERVAL,
+    parse_receiver_stats,
+    stats_path_for,
+)
 from .const import (
     AIRLINE_CODE_MAP,
     CONF_UAT_PATH,
@@ -427,6 +432,16 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             self.adsb_host and not uat_path and UAT_PATH_CANDIDATES
         )
         self._uat_failed = False
+
+        # The feeder's stats.json, beside its aircraft.json: receiver health,
+        # read once a minute. Dropped for good if the feeder has no such file.
+        stats_path = stats_path_for(adsb_path)
+        self.stats_url: str | None = (
+            self._feeder_url(stats_path) if stats_path else None
+        )
+        self._stats_next = 0.0
+        self._stats_seen = False
+        self.receiver_stats: dict[str, float] = {}
 
         # What the last successful poll used: SOURCE_LOCAL, SOURCE_ADSBFI, or
         # ACTIVE_MERGED (merged mode, with adsb.fi data in the list)
@@ -851,6 +866,40 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.info("The UAT (978 MHz) list at %s is back", self.uat_url)
         return {**data, "aircraft": add_uat_aircraft(data, uat)}
 
+    async def _async_read_receiver_stats(self, data: dict[str, Any]) -> None:
+        """Refresh the receiver figures when a minute has passed.
+
+        Never fails a poll: a feeder without the file is asked once, and one
+        that stops answering only loses these figures until it answers again.
+        """
+        now = self._monotonic()
+        if not self.stats_url or now < self._stats_next:
+            return
+        self._stats_next = now + RECEIVER_STATS_INTERVAL
+        try:
+            session = async_get_clientsession(self.hass)
+            async with asyncio.timeout(5):
+                async with session.get(self.stats_url) as response:
+                    if response.status != 200:
+                        raise ValueError(f"HTTP {response.status}")
+                    stats = await response.json(content_type=None)
+        except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as err:
+            self.receiver_stats = {}
+            if not self._stats_seen:
+                _LOGGER.debug(
+                    "No receiver stats at %s (%s); not asking again",
+                    self.stats_url, err or type(err).__name__,
+                )
+                self.stats_url = None
+            return
+        self.receiver_stats = parse_receiver_stats(stats, data.get("now"))
+        if self.receiver_stats and not self._stats_seen:
+            self._stats_seen = True
+            _LOGGER.info(
+                "Reading receiver stats from %s: %s",
+                self.stats_url, ", ".join(sorted(self.receiver_stats)),
+            )
+
     async def _async_fetch(self) -> tuple[dict[str, Any], str]:
         """Fetch from the source in use. Returns (raw data, source used)."""
         if self.data_source == SOURCE_ADSBFI:
@@ -985,6 +1034,10 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 await self._async_discover_uat()
             if self.uat_url:
                 data = await self._async_add_uat(data)
+            await self._async_read_receiver_stats(data)
+        else:
+            # The feeder is not what answered, so its figures are not current
+            self.receiver_stats = {}
         if self.data_source == SOURCE_MERGED and source == SOURCE_LOCAL:
             data, source = self._merge_online(data)
         self.active_source = source
@@ -1031,6 +1084,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 sum(1 for plane in processed_aircraft if plane["uat"])
                 if self.uat_url else None
             ),
+            # The feeder's own health figures; empty when it reports none
+            "receiver": dict(self.receiver_stats),
         }
 
         # Check for notifications against the fresh data

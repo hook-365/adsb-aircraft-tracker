@@ -66,6 +66,47 @@ These five only exist while **Logbook** is turned on in the options; see [Logboo
 - **Value**: the lowest airborne aircraft within 2 miles (about 3 km) of home, in your altitude unit, ADS-B positions only
 - **Attributes**: as for the furthest record
 
+### Receiver sensors
+
+Your feeder's own health, read once a minute from the `stats.json` beside its
+`aircraft.json` (readsb, dump1090-fa and tar1090 all write one). Each figure
+covers the last minute. A sensor exists only for a figure your feeder reports:
+a feeder that gets its data over the network, with no radio of its own, has
+the message rates and range but no signal, noise or gain. They are diagnostic
+sensors, so they sit under **Diagnostic** on the device page.
+
+| Sensor | What it is |
+|---|---|
+| `sensor.adsb_receiver_message_rate` | Messages per second, all sources |
+| `sensor.adsb_receiver_local_message_rate` | Messages per second from your own radio |
+| `sensor.adsb_receiver_remote_message_rate` | Messages per second received over the network (MLAT results, other receivers) |
+| `sensor.adsb_receiver_signal` | Mean signal level, dBFS |
+| `sensor.adsb_receiver_peak_signal` | Strongest signal, dBFS |
+| `sensor.adsb_receiver_noise` | Noise floor, dBFS |
+| `sensor.adsb_receiver_strong_signals` | Share of your radio's messages louder than -3 dBFS. More than a few percent means the gain is too high |
+| `sensor.adsb_receiver_gain` | Tuner gain, dB |
+| `sensor.adsb_receiver_samples_dropped` | Samples the decoder dropped or lost: a sign of USB or CPU trouble on the feeder |
+| `sensor.adsb_receiver_max_range` | Furthest position heard (readsb only) |
+
+The same figures are in the `receiver` attribute of `sensor.adsb_all_aircraft`.
+They go unavailable while the feeder is down or adsb.fi is standing in for it.
+
+Example: tell me when the message rate collapses.
+
+```yaml
+automation:
+  - alias: "ADS-B receiver gone quiet"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.adsb_receiver_message_rate
+        below: 5
+        for: "00:10:00"
+    action:
+      - service: notify.notify
+        data:
+          message: "The ADS-B receiver has been under 5 messages a second for 10 minutes."
+```
+
 ### Binary Sensors
 
 #### `binary_sensor.adsb_military_aircraft_present`

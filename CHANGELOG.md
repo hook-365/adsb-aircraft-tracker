@@ -10,6 +10,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Receiver health sensors.** The feeder's `stats.json`, the file beside its
+  `aircraft.json` that graphs1090 draws from, is read once a minute and turned
+  into sensors: message rate (total, from your radio, from the network), signal,
+  peak signal and noise in dBFS, strong signals as a percentage, gain, dropped
+  samples and the furthest position of the last minute. Only the figures your
+  feeder reports get a sensor, so a feeder with no radio of its own gets the
+  message rate and range but no signal or gain. Nothing to set up. (#21)
+- **Receiver line on the stats card**, under the tiles: message rate, signal,
+  noise, strong signals and gain. Strong signals turn red above 5%.
+- **The settings show whether receiver stats were found**, with the other
+  feeder paths under CONFIGURE → Basic Connection & Data Settings.
+
 ## [1.16.2] - 2026-12-22
 
 ### Changed

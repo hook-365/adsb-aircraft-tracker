@@ -23,6 +23,7 @@ from homeassistant.helpers.selector import (
     TimeSelector,
 )
 
+from .receiver_stats import parse_receiver_stats, stats_path_for
 from .const import (
     DOMAIN,
     CONF_ADSB_HOST,
@@ -301,6 +302,37 @@ async def _check_path(
     return True, f"{len(found['aircraft'])} aircraft"
 
 
+_RECEIVER_FIGURES = {
+    "message_rate": "message rate",
+    "signal": "signal",
+    "noise": "noise",
+    "gain": "gain",
+}
+
+
+async def _check_stats_path(
+    session: aiohttp.ClientSession, host: str, port: int, path: str
+) -> tuple[bool, str]:
+    """Ask for the feeder's stats.json now: (works, what it reports)."""
+    try:
+        async with asyncio.timeout(4):
+            async with session.get(f"http://{host}:{port}{path}") as response:
+                if response.status != 200:
+                    return False, f"not found (HTTP {response.status})"
+                stats = await response.json(content_type=None)
+    except ValueError:
+        return False, "answers, but not with receiver stats"
+    except Exception:  # noqa: BLE001 - a report, never a reason to fail the form
+        return False, "no answer"
+    figures = parse_receiver_stats(stats)
+    if not figures:
+        return False, "answers, but not with receiver stats"
+    named = [label for key, label in _RECEIVER_FIGURES.items() if key in figures]
+    if "signal" not in figures:
+        named.append("no radio figures")
+    return True, ", ".join(named)
+
+
 def _is_uat_off(path: str) -> bool:
     return path.strip().strip("/").lower() == UAT_OFF
 
@@ -326,6 +358,12 @@ async def _path_report(
         f"- {'✅' if works else '❌'} {label}: `{path}` ({detail})"
         for (label, path), (works, detail) in zip(checks, results)
     ]
+    stats_path = stats_path_for(feeder_path)
+    if stats_path:
+        works, detail = await _check_stats_path(session, host, port, stats_path)
+        lines.insert(
+            1, f"- {'✅' if works else '❌'} Receiver stats: `{stats_path}` ({detail})"
+        )
     if not uat_paths:
         lines.append("- UAT (978 MHz): off, not looked for")
     return (

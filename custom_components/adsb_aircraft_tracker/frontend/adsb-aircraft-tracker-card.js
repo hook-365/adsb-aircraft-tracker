@@ -112,6 +112,8 @@ const BASE_STYLE = `
      the bottom padding of the block above it */
   .credit.source { padding: 0 16px 10px; text-align: right; }
   .stats + .source, .grid + .source, .state + .source { margin-top: -8px; }
+  .receiver { padding: 0 16px 12px; margin-top: -6px; font-size: 0.8em; color: var(--secondary-text-color); }
+  .receiver + .source { margin-top: -8px; }
   /* .row prefix: must outrank each card's own ".row ha-icon" size */
   ha-icon.cat, .row ha-icon.cat { --mdc-icon-size: 18px; flex: none; align-self: center; }
 `;
@@ -155,6 +157,24 @@ const photoCredit = (a) => a.photo_link
 // all-aircraft sensor data_source "adsbfi" or "merged") only while adsb.fi
 // data is in the aircraft list, so nothing is added on a local feeder.
 const ADSBFI_ATTRIBUTION = "Data from adsb.fi";
+// The feeder's own figures (stats.json) as one quiet line under the stats
+// tiles; only the ones it reports. Strong signals over 5% mean too much gain.
+const receiverLine = (r) => {
+  if (!r || typeof r !== "object") return "";
+  const num = (v, unit) => `${esc(v)}${unit}`;
+  const parts = [];
+  if (r.message_rate != null) parts.push(num(r.message_rate, " msg/s"));
+  if (r.signal != null) parts.push(`signal ${num(r.signal, " dBFS")}`);
+  if (r.noise != null) parts.push(`noise ${num(r.noise, " dBFS")}`);
+  if (r.strong_signals != null) {
+    const text = `strong ${num(r.strong_signals, "%")}`;
+    parts.push(r.strong_signals > 5 ? `<span class="warn">${text}</span>` : text);
+  }
+  if (r.gain != null) parts.push(`gain ${num(r.gain, " dB")}`);
+  if (r.samples_dropped) parts.push(`<span class="warn">${num(r.samples_dropped, " samples dropped")}</span>`);
+  return parts.length ? `<div class="receiver">Receiver: ${parts.join(" · ")}</div>` : "";
+};
+
 const sourceCredit = (...states) => states.some((st) =>
   ["adsbfi", "merged"].includes(st?.attributes?.data_source)
   || st?.attributes?.attribution === ADSBFI_ATTRIBUTION)
@@ -584,6 +604,7 @@ class AdsbStatsCard extends AdsbBaseCard {
           ${notable ? tile(this._ids.notable_aircraft, esc(notableCount), "Notable", notableCount ? "warn" : "") : ""}
           ${notable && !dbLoaded(notableDb) ? tile(this._ids.notable_aircraft, `<span class="warn">✗</span>`, "Notable DB") : ""}
         </div>
+        ${receiverLine(all.receiver)}
         ${credit}
       </ha-card>`;
   }
