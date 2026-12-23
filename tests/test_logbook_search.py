@@ -166,3 +166,59 @@ async def test_ws_search_refuses_bad_input(hass, feeder, hass_ws_client):
         answer = await client.receive_json()
         assert not answer["success"], bad
         assert answer["error"]["code"] == "invalid_format"
+
+
+# -- one aircraft, for the details dialog -------------------------------------
+DETAILS = f"{DOMAIN}/aircraft/details"
+
+
+def test_history_of_one_airframe(logbook):
+    three_days(logbook)
+    history = logbook.history("A00001")
+
+    assert history["days_seen"] == 3
+    assert [day["day"] for day in history["days"]] == ["2026-06-03", "2026-06-02", "2026-06-01"]
+    assert history["days"][0]["callsign"] == "UAL123"
+    assert history["min_distance_mi"] == 10.0
+    assert history["first_seen"] < history["last_seen"]
+    assert logbook.history("a00001", days=2)["days"][-1]["day"] == "2026-06-02"
+    assert logbook.history("a00001", days=2)["days_seen"] == 3
+    assert logbook.history("ffffff") is None
+
+
+async def test_ws_details_of_a_tracked_aircraft(hass, feeder, hass_ws_client):
+    await setup_entry(hass, **{CONF_LOGBOOK_ENABLED: True})
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": DETAILS, "hex": "A00001"})
+    answer = await client.receive_json()
+    assert answer["success"], answer
+    found = answer["result"]
+    assert found["tracked"] is True
+    assert found["hex"] == "a00001"
+    aircraft = found["aircraft"]
+    assert aircraft["flight"] == "UAL123"
+    assert aircraft["tail"] == "N12345"
+    assert aircraft["operator"] == "United"
+    assert aircraft["distance_display"].endswith(" km")
+    assert found["logbook"] is True
+    assert found["history"]["days_seen"] == 1
+    assert found["history"]["days"][0]["callsign"] == "UAL123"
+    assert found["link"]
+
+
+async def test_ws_details_of_an_aircraft_not_in_range(hass, feeder, hass_ws_client):
+    await setup_entry(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": DETAILS, "hex": "abcdef"})
+    found = (await client.receive_json())["result"]
+    assert found["tracked"] is False
+    assert found["logbook"] is False
+    assert found["history"] is None
+    assert found["aircraft"]["hex"] == "abcdef"
+    assert found["aircraft"]["distance_display"] == "Unknown"
+
+    await client.send_json({"id": 2, "type": DETAILS, "hex": "not a hex"})
+    answer = await client.receive_json()
+    assert answer["error"]["code"] == "invalid_format"

@@ -13,10 +13,10 @@ The integration ships seven dashboard cards. There's nothing to install: they lo
 | **ADSB Military Alert** (`custom:adsb-military-card`) | A green "all clear", or a red alert listing each military aircraft detected |
 | **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance and military count; notable aircraft count when that option is on. A **UAT** tile when a [UAT list](configuration.md#uat-978-mhz-receivers) is read. A **Receiver** line with message rate, signal, noise, strong signals and gain when the feeder reports [receiver stats](entities.md#receiver-sensors). A database tile appears only if the military or notable database failed to load |
 | **ADSB Logbook** (`custom:adsb-logbook-card`) | With the [logbook](logbook.md) on: unique aircraft today with a bar per hour, yesterday, the last seven days and your busiest day, the most common types today, the newest types (today's marked **new**), and the furthest and lowest-overhead records |
-| **ADSB Logbook Browser** (`custom:adsb-logbook-browser-card`) | With the [logbook](logbook.md) on: search everything it holds by callsign, tail number, hex or type, for one day or all of them, newest first. Tap an aircraft for every day it was seen |
+| **ADSB Logbook Browser** (`custom:adsb-logbook-browser-card`) | With the [logbook](logbook.md) on: search everything it holds by callsign, tail number, hex or type, for one day or all of them, newest first. Tap an aircraft for its details and the days it was seen |
 | **ADSB Radar** (`custom:adsb-radar-card`) | Aircraft around your home by bearing and distance, north up: range rings in your distance unit out to 150 miles at most, a short trail behind each aircraft, callsign and altitude for the nearest, and the airports and runways in range. Tap an aircraft for its details. No map tiles and no outside requests |
 
-Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap any card or row for details.
+Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap an aircraft for its [details](#aircraft-details); tap anything else (a stats tile, a logbook record) for the sensor behind it.
 
 ```yaml
 type: custom:adsb-aircraft-tracker-card   # or any of the card types above
@@ -25,8 +25,31 @@ count: 5          # optional, nearest-aircraft card only (1-5)
 notable_first: true # optional, nearest-aircraft card only; false = strictly nearest first
 operator: true    # optional, nearest-aircraft card only; false hides the operator line
 photos: thumbnail # optional, see below
+tap: details      # optional, cards that list aircraft; more-info opens the sensor instead
 device_id: ...    # optional; the editor fills this in when you pick a tracker
 ```
+
+## Aircraft details
+
+Tap an aircraft on the nearest, closest, military or radar card, or in the
+Logbook Browser, and a dialog shows that aircraft in full:
+
+- its photo, callsign, tail number, hex, type and year built
+- the operator, the registered owner when that is someone else, and its
+  military or notable category
+- while it is in range: the route, distance and direction, altitude and
+  whether it is climbing or descending, speed, heading and squawk
+- with the [logbook](logbook.md) on: on how many days you have seen it, since
+  when, how close and how low it has come, and its last ten days with the
+  callsign it used
+- **Open on the map**, which follows your [external URL](configuration.md#advanced-options)
+
+An aircraft opened from the Logbook Browser that is not in range has no
+route or position; it shows what the aircraft database and the logbook know,
+and its photo is looked up when the dialog opens.
+
+Before 1.17 a tap opened the sensor's attribute list. To keep that on a card,
+set `tap: more-info`; the dialog also has a **Sensor attributes** link.
 
 <img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-card.png" alt="ADSB Logbook card: unique aircraft today with a bar per hour, yesterday, seven days and busiest day, the most common and newest types, and the records" width="420">
 
@@ -51,7 +74,7 @@ setting, and it includes the aircraft overhead right now.
 - **The day field** limits the list to one day. Empty, every day is searched.
 - **Military & notable** keeps only aircraft the integration put in a
   category; **UAT** only those heard on 978 MHz.
-- **Tap an aircraft** for every day it was seen; **← All aircraft** goes back.
+- **Tap an aircraft** for its [details](#aircraft-details) and the days it was seen.
 - **‹ Newer** and **Older ›** page through the list.
 
 Each line is one aircraft on one day: its callsign, tail and type, how close

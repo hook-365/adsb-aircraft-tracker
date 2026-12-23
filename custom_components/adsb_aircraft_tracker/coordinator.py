@@ -1169,6 +1169,94 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
         )
         return found
 
+    # What a card needs to show one aircraft, in the shape the sensors use
+    _DETAIL_FIELDS = (
+        "hex", "source", "uat", "tail", "flight", "aircraft_type", "description",
+        "operator", "owner", "year", "distance_mi", "direction", "altitude_ft",
+        "on_ground", "speed_kts", "heading", "vertical_rate_fpm", "squawk",
+        "emergency", "position_derived", "position_source", "route_origin",
+        "route_origin_name", "route_destination", "route_destination_name",
+        "alert_category", "alert_icon", "photo_thumbnail", "photo_large",
+        "photo_link", "photo_photographer",
+    )
+
+    async def async_aircraft_details(self, hex_code: str) -> dict[str, Any]:
+        """One aircraft, tracked now or only remembered, for the details dialog.
+
+        A tracked aircraft comes as the sensors show it. One that is not in
+        range is put together from the aircraft database and the logbook.
+        Either way the logbook's history of it is added, and a photo is
+        looked up if none is cached (one request, kept for a day).
+        """
+        key = (hex_code or "").strip().lower()
+        live = next(
+            (
+                plane for plane in (self.data or {}).get("aircraft", [])
+                if (plane.get("hex") or "").lower() == key
+            ),
+            None,
+        )
+        history = None
+        if self.logbook is not None:
+            async with self._logbook_lock:
+                await self._async_write_logbook()
+                history = await self.hass.async_add_executor_job(
+                    self.logbook.history, key
+                )
+        if live is not None:
+            aircraft = {name: live.get(name) for name in self._DETAIL_FIELDS}
+        else:
+            known = self._registry.lookup(key) if self._registry is not None else _NO_ENTRY
+            last = history["days"][0] if history else {}
+            type_code = known.type_code or last.get("aircraft_type")
+            type_info = self.get_aircraft_type_info(type_code) if type_code else {}
+            owner = known.operator
+            military = self.is_military(key)
+            aircraft = {
+                "hex": key,
+                "tail": known.registration or last.get("registration") or "Unknown",
+                "flight": last.get("callsign"),
+                "aircraft_type": type_code,
+                "description": known.description or type_info.get("description"),
+                "operator": airline_from_callsign(last.get("callsign")) or owner,
+                "owner": owner,
+                "year": known.year,
+                "alert_category": "military" if military else last.get("category"),
+            }
+        if aircraft.get("photo_large") is None and self.photo_client is not None:
+            photo = self.photo_client.get_cached(key)
+            if photo is None and not self.photo_client.is_backing_off():
+                photo = (await self.photo_client.async_get_photos([key])).get(key)
+            if photo is not None and photo.valid:
+                aircraft.update(
+                    photo_thumbnail=photo.thumbnail, photo_large=photo.large,
+                    photo_link=photo.link, photo_photographer=photo.photographer,
+                )
+        aircraft["distance_display"] = self.format_distance(aircraft.get("distance_mi"))
+        aircraft["altitude_display"] = self.format_altitude(aircraft.get("altitude_ft"))
+        aircraft["speed_display"] = self.format_speed(aircraft.get("speed_kts"))
+        if history:
+            for row in (history, *history["days"]):
+                distance, altitude = row["min_distance_mi"], row["min_altitude_ft"]
+                row["distance_display"] = (
+                    self.format_distance(distance) if distance is not None else None
+                )
+                row["altitude_display"] = (
+                    self.format_altitude(altitude) if altitude is not None else None
+                )
+        manager = getattr(self, "notification_manager", None)
+        return {
+            "hex": key,
+            "tracked": live is not None,
+            "aircraft": aircraft,
+            "logbook": self.logbook is not None,
+            "history": history,
+            "link": (
+                manager.aircraft_url(aircraft) if manager is not None
+                else self.aircraft_link(key)
+            ),
+        }
+
     async def async_export_logbook(
         self, fmt: str, days: int | None
     ) -> dict[str, Any]:

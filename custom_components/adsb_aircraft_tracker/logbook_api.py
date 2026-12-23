@@ -17,6 +17,9 @@ from .aircraft_logbook import SEARCH_FLAGGED, SEARCH_MAX_ROWS, SEARCH_UAT
 from .const import DOMAIN
 
 SEARCH_COMMAND = f"{DOMAIN}/logbook/search"
+DETAILS_COMMAND = f"{DOMAIN}/aircraft/details"
+# An ICAO address, or a non-ICAO one (TIS-B, anonymous) with its "~"
+_HEX = vol.All(str, vol.Match(r"^~?[0-9a-fA-F]{6}$"))
 _REGISTERED = f"{DOMAIN}_logbook_api"
 
 
@@ -35,6 +38,7 @@ def async_setup_logbook_api(hass: HomeAssistant) -> None:
         return
     hass.data[_REGISTERED] = True
     websocket_api.async_register_command(hass, ws_logbook_search)
+    websocket_api.async_register_command(hass, ws_aircraft_details)
 
 
 def _coordinator(hass: HomeAssistant, device_id: str | None):
@@ -90,5 +94,29 @@ async def ws_logbook_search(
         found = await coordinator.async_search_logbook(**criteria)
     except Exception as err:  # noqa: BLE001 - a broken file is an answer, not a crash
         connection.send_error(msg["id"], "search_failed", str(err) or type(err).__name__)
+        return
+    connection.send_result(msg["id"], found)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): DETAILS_COMMAND,
+        vol.Required("hex"): _HEX,
+        vol.Optional("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_aircraft_details(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """One aircraft for the details dialog: as tracked now, plus its history."""
+    coordinator = _coordinator(hass, msg.get("device_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "No ADSB tracker found")
+        return
+    try:
+        found = await coordinator.async_aircraft_details(msg["hex"])
+    except Exception as err:  # noqa: BLE001 - an answer, not a crash
+        connection.send_error(msg["id"], "details_failed", str(err) or type(err).__name__)
         return
     connection.send_result(msg["id"], found)

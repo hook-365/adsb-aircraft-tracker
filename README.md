@@ -38,6 +38,7 @@ offers you the update, so you can see what changed before you install it.
 
 - Seven built-in [dashboard cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md)
 - Aircraft tracking around your home, with routes and photos
+- Tap any aircraft for its details and your history with it
 - Works with any tar1090 / readsb / dump1090 feeder, or [adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi) with no receiver
 - [Notifications](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md) for military, low, overhead, emergency and watched aircraft
 - Notable aircraft: police, air ambulance, government and more

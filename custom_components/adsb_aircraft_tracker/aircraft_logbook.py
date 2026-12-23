@@ -180,6 +180,8 @@ class _Loaded:
 SEARCH_FLAGGED = "flagged"
 SEARCH_UAT = "uat"
 SEARCH_MAX_ROWS = 100
+# Most recent days listed in one airframe's history
+HISTORY_DAYS = 10
 
 
 class Logbook:
@@ -623,6 +625,51 @@ class Logbook:
                 )
             ]
         return {"total": total, "airframes": airframes, "offset": offset, "rows": rows}
+
+    def history(self, hex_code: str, days: int = HISTORY_DAYS) -> dict[str, Any] | None:
+        """Everything the file holds about one airframe (executor).
+
+        Reads the file, so flush first. None when it was never logged. The
+        totals cover every day kept; `days` lists the most recent ones.
+        """
+        key = (hex_code or "").strip().lower()
+        with self._db() as db:
+            total = db.execute(
+                "SELECT COUNT(*), MIN(first_seen), MAX(last_seen),"
+                " MIN(min_distance_mi), MIN(min_altitude_ft), MAX(uat)"
+                " FROM sightings WHERE lower(hex) = ?",
+                (key,),
+            ).fetchone()
+            if not total[0]:
+                return None
+            recent = [
+                {
+                    "day": row[0],
+                    "first_seen": row[1],
+                    "last_seen": row[2],
+                    "callsign": row[3],
+                    "registration": row[4],
+                    "aircraft_type": row[5],
+                    "min_distance_mi": row[6],
+                    "min_altitude_ft": row[7],
+                    "category": row[8] or None,
+                }
+                for row in db.execute(
+                    "SELECT day, first_seen, last_seen, callsign, registration,"
+                    " type_code, min_distance_mi, min_altitude_ft, category"
+                    " FROM sightings WHERE lower(hex) = ? ORDER BY day DESC LIMIT ?",
+                    (key, max(1, int(days))),
+                )
+            ]
+        return {
+            "days_seen": total[0],
+            "first_seen": total[1],
+            "last_seen": total[2],
+            "min_distance_mi": total[3],
+            "min_altitude_ft": total[4],
+            "uat": bool(total[5]),
+            "days": recent,
+        }
 
     # -- export and clear -------------------------------------------------
     def export(

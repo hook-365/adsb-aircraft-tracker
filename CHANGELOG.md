@@ -10,12 +10,25 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Tapping an aircraft opens its details, not the sensor.** The nearest,
+  closest, military and radar cards used to open the sensor's attribute list.
+  Set `tap: more-info` on a card (or pick it in the card editor) to keep that;
+  the dialog also has a **Sensor attributes** link. Tiles that are not an
+  aircraft, like the stats and the logbook records, are unchanged.
+
 ### Added
+- **Aircraft details.** Tap an aircraft on any card and a dialog shows it in
+  full: photo, type and year built, operator and registered owner, route, and
+  its distance, altitude, speed, heading and squawk while it is in range. With
+  the logbook on it also shows the days you have seen it, and how close and
+  how low it has come. It works for aircraft that are no longer in range,
+  from the Logbook Browser.
 - **Logbook Browser card.** A seventh dashboard card that searches everything
   the logbook holds: type part of a callsign, tail number, hex or type code,
   pick a day, or keep only military and notable aircraft or UAT. Each line is
   one aircraft on one day with how close and how low it came; tap it for every
-  day that aircraft was seen. Needs the logbook turned on.
+  that aircraft's details and the days it was seen. Needs the logbook turned on.
 - **Receiver health sensors.** The feeder's `stats.json`, the file beside its
   `aircraft.json` that graphs1090 draws from, is read once a minute and turned
   into sensors: message rate (total, from your radio, from the network), signal,
