@@ -13,6 +13,10 @@ Track the aircraft around your home in Home Assistant, from your own dump1090/ta
 
 ## What's new
 
+**1.16.2**
+
+- **Operator is the airline, not the bank.** A flight whose callsign names an airline shows that airline (`UAL348` → United) instead of the registered owner, which moves to a new `owner` attribute.
+
 **1.16.1**
 
 - **UAT (978 MHz) aircraft.** A feeder's separate 978 MHz list (PiAware with dump978-fa, tar1090 with `ENABLE_978`) is found automatically and added to yours, and counted on the stats card and in the logbook. See [UAT receivers](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#uat-978-mhz-receivers).
