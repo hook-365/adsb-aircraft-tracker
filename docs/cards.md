@@ -34,6 +34,8 @@ device_id: ...    # optional; the editor fills this in when you pick a tracker
 Tap an aircraft on the nearest, closest, military or radar card, or in the
 Logbook Browser, and a dialog shows that aircraft in full:
 
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/aircraft-details.png" alt="Aircraft details dialog for a Delta Airbus A320: its photo, callsign, tail number and hex, operator and registered owner, route from Washington to Minneapolis, distance, altitude, speed, heading and squawk, and the three days it was logged" width="340">
+
 - its photo, callsign, tail number, hex, type and year built
 - the operator, the registered owner when that is someone else, and its
   military or notable category
@@ -64,6 +66,8 @@ records: true     # optional, false hides the records
 ```
 
 ## Logbook browser
+
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/logbook-browser-card.png" alt="ADSB Logbook Browser card: a search box and a day field, filters for all, military and notable, and UAT, and a page of today's sightings with how close and how low each aircraft came and when it was heard" width="420">
 
 The logbook card is the summary; the browser is for looking things up. It
 reads the logbook's own file, so it reaches back as far as your retention
@@ -113,6 +117,10 @@ photos: thumbnail # optional, photo in the details of the aircraft you tap; none
 The range never goes beyond 150 miles (240 km, 130 nm), whatever `range` or your distance limit say; aircraft further out are counted in the corner ("+3 beyond 150 mi"). Tap the range, top right, to zoom: near, mid and the most (15, 50 and 150 mi; 25, 80 and 240 km; 15, 50 and 130 nm), then back to the automatic range. The zoom is not saved. The trails are kept in the browser only, from the moment the card is opened. With [adsb.fi merged in](configuration.md#using-adsbfi), aircraft only adsb.fi sees are drawn hollow. Airport and runway outlines are from [OurAirports](https://ourairports.com/data/), which is in the public domain. They ship with the integration (`frontend/airports.json`, rebuilt with `scripts/update-airports.sh`); nothing is asked of OurAirports while it runs.
 
 ## Receiver panel
+
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/receiver-panel.png" alt="A receiver panel built from standard Home Assistant cards: message rate, network message rate and max range, with a graph of the message rate over the last hour" width="420">
+
+*From a feeder with no radio of its own, so there is no signal, noise or gain.*
 
 The stats card's **Receiver** line is the summary: message rate, signal,
 noise, strong signals and gain, whichever your feeder reports. It needs no

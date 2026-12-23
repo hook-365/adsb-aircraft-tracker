@@ -102,6 +102,10 @@ Seven cards load with the integration; there is nothing to install. Edit a dashb
 - **ADSB Logbook**: today's count, common and new types, and your records (needs the [logbook](#logbook) turned on)
 - **ADSB Logbook Browser**: search the logbook by callsign, tail, hex or type (needs the [logbook](#logbook) turned on)
 
+Tap an aircraft on any card for its details: photo, operator, route, live figures and the days you have seen it.
+
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/aircraft-details.png" alt="Aircraft details dialog for a Delta Airbus A320: photo, operator and owner, route, distance, altitude, speed, heading and squawk, and the days it was logged" width="300">
+
 The cards find your tracker's entities by themselves. See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) for options and YAML.
 
 ## Logbook
