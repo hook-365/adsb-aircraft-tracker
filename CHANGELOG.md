@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-23
+
 ### Added
 - **Aircraft details.** Tap an aircraft on any card and a dialog shows it in
   full: photo, type and year built, operator and registered owner, route, and
@@ -508,7 +510,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.16.2...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.17.0
 [1.16.2]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.2
 [1.16.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.1
 [1.16.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.0
