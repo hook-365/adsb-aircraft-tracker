@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.2] - 2026-12-22
+
 ### Changed
 - **Operator is the airline, not the bank.** Airliners are usually registered
   to a bank or a leasing trust, so a United flight could show "WILMINGTON
@@ -475,7 +477,8 @@ intents and all six services behave as before.
 
 Older releases: see the [GitHub releases page](https://github.com/hook-365/adsb-aircraft-tracker/releases).
 
-[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.16.1...HEAD
+[Unreleased]: https://github.com/hook-365/adsb-aircraft-tracker/compare/v1.16.2...HEAD
+[1.16.2]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.2
 [1.16.1]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.1
 [1.16.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.16.0
 [1.15.0]: https://github.com/hook-365/adsb-aircraft-tracker/releases/tag/v1.15.0
