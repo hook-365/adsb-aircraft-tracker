@@ -568,7 +568,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
           <div class="badge"><ha-icon icon="mdi:shield-airplane"></ha-icon></div>
           <div>
             <div class="headline">${esc(count)} military aircraft detected</div>
-            <div class="muted">Matched against the verified military database</div>
+            ${total !== undefined ? `<div class="muted">Among ${esc(total)} tracked aircraft</div>` : ""}
           </div>
         </div>
         ${rows.join("")}
