@@ -46,6 +46,16 @@ SUGGESTED_OBJECT_IDS = {
     "logbook_new_types_today": "adsb_new_types_today",
     "logbook_record_furthest": "adsb_record_furthest",
     "logbook_record_lowest_overhead": "adsb_record_lowest_overhead",
+    "receiver_message_rate": "adsb_receiver_message_rate",
+    "receiver_local_message_rate": "adsb_receiver_local_message_rate",
+    "receiver_remote_message_rate": "adsb_receiver_remote_message_rate",
+    "receiver_signal": "adsb_receiver_signal",
+    "receiver_peak_signal": "adsb_receiver_peak_signal",
+    "receiver_noise": "adsb_receiver_noise",
+    "receiver_strong_signals": "adsb_receiver_strong_signals",
+    "receiver_gain": "adsb_receiver_gain",
+    "receiver_samples_dropped": "adsb_receiver_samples_dropped",
+    "receiver_max_range": "adsb_receiver_max_range",
 }
 
 # Configuration keys

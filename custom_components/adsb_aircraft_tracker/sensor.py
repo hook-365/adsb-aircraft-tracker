@@ -5,10 +5,14 @@ import logging
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import MATCH_ALL
-from homeassistant.core import HomeAssistant
+from homeassistant.const import MATCH_ALL, EntityCategory, UnitOfLength
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -72,6 +76,24 @@ async def async_setup_entry(
                 registry.async_remove(stale)
 
     async_add_entities(entities)
+
+    # Receiver figures (stats.json): one sensor per figure the feeder
+    # reports, added when it first shows up. A feeder with no radio of its
+    # own never gets the signal, noise and gain sensors.
+    added: set[str] = set()
+
+    @callback
+    def _add_receiver_sensors() -> None:
+        figures = (coordinator.data or {}).get("receiver") or {}
+        new = [spec for spec in RECEIVER_SENSORS if spec[0] in figures and spec[0] not in added]
+        if new:
+            added.update(spec[0] for spec in new)
+            async_add_entities(
+                ADSBReceiverSensor(coordinator, config_entry, *spec) for spec in new
+            )
+
+    _add_receiver_sensors()
+    config_entry.async_on_unload(coordinator.async_add_listener(_add_receiver_sensors))
 
 
 class ADSBSensorBase(CoordinatorEntity, SensorEntity):
@@ -492,6 +514,8 @@ class ADSBAllAircraftSensor(ADSBSensorBase):
             "last_update": self.coordinator.data.get("last_update"),
             # Aircraft heard only on 978 MHz (UAT); None when that list isn't read
             "uat_count": self.coordinator.data.get("uat_count"),
+            # The feeder's own figures from stats.json (also sensors); {} if none
+            "receiver": self.coordinator.data.get("receiver") or {},
             "total_messages": self.coordinator.data.get("total_messages"),
             "source_url": (
                 # The feeder's, also for a merged list; adsb.fi when the
@@ -577,6 +601,60 @@ class ADSBMilitaryDatabaseStatusSensor(ADSBSensorBase):
             "update_interval": "24 hours",
             "status": "OK" if db_status.get("database_loaded", False) else "Database not loaded",
         }
+
+
+# figure (see receiver_stats.py), name, unit, icon, decimals
+RECEIVER_SENSORS: tuple[tuple[str, str, str, str, int], ...] = (
+    ("message_rate", "Message Rate", "msg/s", "mdi:pulse", 1),
+    ("local_message_rate", "Local Message Rate", "msg/s", "mdi:antenna", 1),
+    ("remote_message_rate", "Remote Message Rate", "msg/s", "mdi:lan", 1),
+    ("signal", "Signal", "dBFS", "mdi:signal", 1),
+    ("peak_signal", "Peak Signal", "dBFS", "mdi:signal-cellular-3", 1),
+    ("noise", "Noise", "dBFS", "mdi:waveform", 1),
+    ("strong_signals", "Strong Signals", "%", "mdi:signal-cellular-outline", 1),
+    ("gain", "Gain", "dB", "mdi:tune-vertical", 1),
+    ("samples_dropped", "Samples Dropped", "samples", "mdi:water-off", 0),
+    ("max_range", "Max Range", UnitOfLength.KILOMETERS, "mdi:radar", 1),
+)
+
+
+class ADSBReceiverSensor(ADSBSensorBase):
+    """One figure from the feeder's stats.json, over the last minute."""
+
+    _live_data = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: ADSBDataUpdateCoordinator,
+        config_entry: ConfigEntry,
+        figure: str,
+        name: str,
+        unit: str,
+        icon: str,
+        decimals: int,
+    ) -> None:
+        super().__init__(coordinator, config_entry, f"receiver_{figure}")
+        self._figure = figure
+        self._attr_name = f"ADSB Receiver {name}"
+        self._attr_icon = icon
+        self._attr_native_unit_of_measurement = unit
+        self._attr_suggested_display_precision = decimals
+        if figure == "max_range":
+            self._attr_device_class = SensorDeviceClass.DISTANCE
+
+    @property
+    def _figures(self) -> dict[str, float]:
+        return (self.coordinator.data or {}).get("receiver") or {}
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._figure in self._figures
+
+    @property
+    def native_value(self) -> float | None:
+        return self._figures.get(self._figure)
 
 
 def _when(ts: int | None) -> str | None:

@@ -62,6 +62,14 @@ and uses the first that answers with an aircraft list. A feeder without UAT answ
 - If the 978 list can't be read, or has stopped updating for a minute, you get your 1090 list alone and one warning in the log.
 - **CONFIGURE → Basic Connection & Data Settings** tries the paths as it opens and lists each one with a ✅ and its aircraft count, or a ❌ and why (not found, no answer, not an aircraft list), so you can see what works on your feeder. Under **UAT (978 MHz) Data Path** enter a path if yours is somewhere else (it is checked before it is saved), or `off` to never look.
 
+## Receiver stats
+
+Nothing to set up: the integration looks for `stats.json` next to your
+feeder's aircraft list (for `/tar1090/data/aircraft.json`, that is
+`/tar1090/data/stats.json`) and reads it once a minute. The path check under
+**CONFIGURE → Basic Connection & Data Settings** shows whether it was found
+and what it reports. See [Receiver sensors](entities.md#receiver-sensors).
+
 ## Units
 
 Go to **CONFIGURE → Units** to choose how distance, altitude and speed are shown:

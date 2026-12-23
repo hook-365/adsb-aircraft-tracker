@@ -11,6 +11,7 @@ import re
 import math
 import os
 from array import array
+from functools import partial
 from datetime import datetime, timedelta
 from collections.abc import Iterable
 from typing import Any, NamedTuple
@@ -35,6 +36,11 @@ from .units import NM_TO_MI, UnitSystem, resolve as resolve_units
 # request. adsb.im (a one-person hobby service) asked for "a minute or
 # three" of collection per request (hook-365/adsb-aircraft-tracker#7).
 ROUTE_LOOKUP_BATCH_WINDOW = timedelta(minutes=2)
+from .receiver_stats import (
+    RECEIVER_STATS_INTERVAL,
+    parse_receiver_stats,
+    stats_path_for,
+)
 from .const import (
     AIRLINE_CODE_MAP,
     CONF_UAT_PATH,
@@ -427,6 +433,16 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             self.adsb_host and not uat_path and UAT_PATH_CANDIDATES
         )
         self._uat_failed = False
+
+        # The feeder's stats.json, beside its aircraft.json: receiver health,
+        # read once a minute. Dropped for good if the feeder has no such file.
+        stats_path = stats_path_for(adsb_path)
+        self.stats_url: str | None = (
+            self._feeder_url(stats_path) if stats_path else None
+        )
+        self._stats_next = 0.0
+        self._stats_seen = False
+        self.receiver_stats: dict[str, float] = {}
 
         # What the last successful poll used: SOURCE_LOCAL, SOURCE_ADSBFI, or
         # ACTIVE_MERGED (merged mode, with adsb.fi data in the list)
@@ -851,6 +867,40 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.info("The UAT (978 MHz) list at %s is back", self.uat_url)
         return {**data, "aircraft": add_uat_aircraft(data, uat)}
 
+    async def _async_read_receiver_stats(self, data: dict[str, Any]) -> None:
+        """Refresh the receiver figures when a minute has passed.
+
+        Never fails a poll: a feeder without the file is asked once, and one
+        that stops answering only loses these figures until it answers again.
+        """
+        now = self._monotonic()
+        if not self.stats_url or now < self._stats_next:
+            return
+        self._stats_next = now + RECEIVER_STATS_INTERVAL
+        try:
+            session = async_get_clientsession(self.hass)
+            async with asyncio.timeout(5):
+                async with session.get(self.stats_url) as response:
+                    if response.status != 200:
+                        raise ValueError(f"HTTP {response.status}")
+                    stats = await response.json(content_type=None)
+        except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as err:
+            self.receiver_stats = {}
+            if not self._stats_seen:
+                _LOGGER.debug(
+                    "No receiver stats at %s (%s); not asking again",
+                    self.stats_url, err or type(err).__name__,
+                )
+                self.stats_url = None
+            return
+        self.receiver_stats = parse_receiver_stats(stats, data.get("now"))
+        if self.receiver_stats and not self._stats_seen:
+            self._stats_seen = True
+            _LOGGER.info(
+                "Reading receiver stats from %s: %s",
+                self.stats_url, ", ".join(sorted(self.receiver_stats)),
+            )
+
     async def _async_fetch(self) -> tuple[dict[str, Any], str]:
         """Fetch from the source in use. Returns (raw data, source used)."""
         if self.data_source == SOURCE_ADSBFI:
@@ -985,6 +1035,10 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 await self._async_discover_uat()
             if self.uat_url:
                 data = await self._async_add_uat(data)
+            await self._async_read_receiver_stats(data)
+        else:
+            # The feeder is not what answered, so its figures are not current
+            self.receiver_stats = {}
         if self.data_source == SOURCE_MERGED and source == SOURCE_LOCAL:
             data, source = self._merge_online(data)
         self.active_source = source
@@ -1031,6 +1085,8 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
                 sum(1 for plane in processed_aircraft if plane["uat"])
                 if self.uat_url else None
             ),
+            # The feeder's own health figures; empty when it reports none
+            "receiver": dict(self.receiver_stats),
         }
 
         # Check for notifications against the fresh data
@@ -1083,6 +1139,123 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.exception("Could not write the logbook at %s", logbook.path)
             # Keep the changes for the next flush
             logbook.requeue(snap)
+
+    async def async_search_logbook(self, **criteria: Any) -> dict[str, Any]:
+        """Search the logbook file; see Logbook.search for the criteria.
+
+        Distances and altitudes also come formatted in the units in use.
+        """
+        logbook = self.logbook
+        async with self._logbook_lock:
+            # The file is a minute behind memory
+            await self._async_write_logbook()
+            found = await self.hass.async_add_executor_job(
+                partial(logbook.search, **criteria)
+            )
+        for row in found["rows"]:
+            distance, altitude = row["min_distance_mi"], row["min_altitude_ft"]
+            row["distance_display"] = (
+                self.format_distance(distance) if distance is not None else None
+            )
+            row["altitude_display"] = (
+                self.format_altitude(altitude) if altitude is not None else None
+            )
+            row["type_description"] = (
+                self.get_aircraft_type_info(row["aircraft_type"]).get("description")
+                if (row["aircraft_type"] or "").upper() in self.aircraft_types_db else None
+            )
+        found["logging_since"] = (
+            logbook.start_day.isoformat() if logbook.start_day else None
+        )
+        return found
+
+    # What a card needs to show one aircraft, in the shape the sensors use
+    _DETAIL_FIELDS = (
+        "hex", "source", "uat", "tail", "flight", "aircraft_type", "description",
+        "operator", "owner", "year", "distance_mi", "direction", "altitude_ft",
+        "on_ground", "speed_kts", "heading", "vertical_rate_fpm", "squawk",
+        "emergency", "position_derived", "position_source", "route_origin",
+        "route_origin_name", "route_destination", "route_destination_name",
+        "alert_category", "alert_icon", "photo_thumbnail", "photo_large",
+        "photo_link", "photo_photographer",
+    )
+
+    async def async_aircraft_details(self, hex_code: str) -> dict[str, Any]:
+        """One aircraft, tracked now or only remembered, for the details dialog.
+
+        A tracked aircraft comes as the sensors show it. One that is not in
+        range is put together from the aircraft database and the logbook.
+        Either way the logbook's history of it is added, and a photo is
+        looked up if none is cached (one request, kept for a day).
+        """
+        key = (hex_code or "").strip().lower()
+        live = next(
+            (
+                plane for plane in (self.data or {}).get("aircraft", [])
+                if (plane.get("hex") or "").lower() == key
+            ),
+            None,
+        )
+        history = None
+        if self.logbook is not None:
+            async with self._logbook_lock:
+                await self._async_write_logbook()
+                history = await self.hass.async_add_executor_job(
+                    self.logbook.history, key
+                )
+        if live is not None:
+            aircraft = {name: live.get(name) for name in self._DETAIL_FIELDS}
+        else:
+            known = self._registry.lookup(key) if self._registry is not None else _NO_ENTRY
+            last = history["days"][0] if history else {}
+            type_code = known.type_code or last.get("aircraft_type")
+            type_info = self.get_aircraft_type_info(type_code) if type_code else {}
+            owner = known.operator
+            military = self.is_military(key)
+            aircraft = {
+                "hex": key,
+                "tail": known.registration or last.get("registration") or "Unknown",
+                "flight": last.get("callsign"),
+                "aircraft_type": type_code,
+                "description": known.description or type_info.get("description"),
+                "operator": airline_from_callsign(last.get("callsign")) or owner,
+                "owner": owner,
+                "year": known.year,
+                "alert_category": "military" if military else last.get("category"),
+            }
+        if aircraft.get("photo_large") is None and self.photo_client is not None:
+            photo = self.photo_client.get_cached(key)
+            if photo is None and not self.photo_client.is_backing_off():
+                photo = (await self.photo_client.async_get_photos([key])).get(key)
+            if photo is not None and photo.valid:
+                aircraft.update(
+                    photo_thumbnail=photo.thumbnail, photo_large=photo.large,
+                    photo_link=photo.link, photo_photographer=photo.photographer,
+                )
+        aircraft["distance_display"] = self.format_distance(aircraft.get("distance_mi"))
+        aircraft["altitude_display"] = self.format_altitude(aircraft.get("altitude_ft"))
+        aircraft["speed_display"] = self.format_speed(aircraft.get("speed_kts"))
+        if history:
+            for row in (history, *history["days"]):
+                distance, altitude = row["min_distance_mi"], row["min_altitude_ft"]
+                row["distance_display"] = (
+                    self.format_distance(distance) if distance is not None else None
+                )
+                row["altitude_display"] = (
+                    self.format_altitude(altitude) if altitude is not None else None
+                )
+        manager = getattr(self, "notification_manager", None)
+        return {
+            "hex": key,
+            "tracked": live is not None,
+            "aircraft": aircraft,
+            "logbook": self.logbook is not None,
+            "history": history,
+            "link": (
+                manager.aircraft_url(aircraft) if manager is not None
+                else self.aircraft_link(key)
+            ),
+        }
 
     async def async_export_logbook(
         self, fmt: str, days: int | None

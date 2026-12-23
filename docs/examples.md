@@ -74,6 +74,42 @@ automation:
           message: "Aircraft {{ state_attr('sensor.adsb_closest_aircraft', 'tail') }} overhead at {{ state_attr('sensor.adsb_closest_aircraft', 'altitude_ft') }} feet"
 ```
 
+### Receiver health
+
+The [receiver sensors](entities.md#receiver-sensors) come from your feeder's
+`stats.json`. Two things worth hearing about: too many loud messages (the gain
+is too high) and dropped samples (the feeder's USB or CPU is struggling).
+
+```yaml
+automation:
+  - alias: "ADS-B gain too high"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.adsb_receiver_strong_signals
+        above: 5
+        for: "00:30:00"
+    action:
+      - service: notify.notify
+        data:
+          message: >-
+            {{ states('sensor.adsb_receiver_strong_signals') }}% of messages are
+            stronger than -3 dBFS at {{ states('sensor.adsb_receiver_gain') }} dB gain.
+            Try a lower gain.
+
+  - alias: "ADS-B feeder dropping samples"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.adsb_receiver_samples_dropped
+        above: 0
+        for: "00:05:00"
+    action:
+      - service: notify.notify
+        data:
+          message: "The ADS-B feeder has been dropping samples for 5 minutes."
+```
+
+For a dashboard of these, see the [receiver panel](cards.md#receiver-panel).
+
 ## Dashboard Examples
 
 Prefer to build your own instead of using the [built-in cards](cards.md)? The YAML examples below use the default entity IDs. New installs (1.6.1+) get exactly these IDs. Installs set up earlier on Home Assistant 2026.x may have longer IDs with the device name in them (e.g. `sensor.adsb_tracker_192_168_1_100_adsb_all_aircraft`), a second feeder gets a `_2` suffix, and very old installs may have `sensor.adsb_nearest_3_aircraft`. Check **Settings → Entities** and swap in your own; Home Assistant never renames existing entities. You can also rename them there to match the examples. Each YAML block is one card.

@@ -9,6 +9,11 @@
  *   custom:adsb-military-card           all-clear / military aircraft alert
  *   custom:adsb-stats-card              tracked count, closest, military, DB
  *   custom:adsb-logbook-card            what the receiver has seen (logbook on)
+ *   custom:adsb-logbook-browser-card  search the logbook (logbook on)
+ *
+ * Tapping an aircraft on any card opens the aircraft details dialog
+ * (<adsb-aircraft-dialog>), unless the card is set to `tap: more-info`.
+ *
  *   custom:adsb-radar-card              aircraft around home by bearing and distance
  *
  * Aircraft the integration has put in a category (military, or with the
@@ -94,7 +99,7 @@ function firstTrackerDevice(hass) {
 
 const BASE_STYLE = `
   ha-card { overflow: hidden; }
-  [data-entity] { cursor: pointer; }
+  [data-entity], [data-plane] { cursor: pointer; }
   .header { display: flex; justify-content: space-between; align-items: baseline; padding: 16px 16px 8px; gap: 8px; }
   .title { font-size: 1.25em; font-weight: 500; }
   .muted { color: var(--secondary-text-color); }
@@ -112,6 +117,8 @@ const BASE_STYLE = `
      the bottom padding of the block above it */
   .credit.source { padding: 0 16px 10px; text-align: right; }
   .stats + .source, .grid + .source, .state + .source { margin-top: -8px; }
+  .receiver { padding: 0 16px 12px; margin-top: -6px; font-size: 0.8em; color: var(--secondary-text-color); }
+  .receiver + .source { margin-top: -8px; }
   /* .row prefix: must outrank each card's own ".row ha-icon" size */
   ha-icon.cat, .row ha-icon.cat { --mdc-icon-size: 18px; flex: none; align-self: center; }
 `;
@@ -155,6 +162,24 @@ const photoCredit = (a) => a.photo_link
 // all-aircraft sensor data_source "adsbfi" or "merged") only while adsb.fi
 // data is in the aircraft list, so nothing is added on a local feeder.
 const ADSBFI_ATTRIBUTION = "Data from adsb.fi";
+// The feeder's own figures (stats.json) as one quiet line under the stats
+// tiles; only the ones it reports. Strong signals over 5% mean too much gain.
+const receiverLine = (r) => {
+  if (!r || typeof r !== "object") return "";
+  const num = (v, unit) => `${esc(v)}${unit}`;
+  const parts = [];
+  if (r.message_rate != null) parts.push(num(r.message_rate, " msg/s"));
+  if (r.signal != null) parts.push(`signal ${num(r.signal, " dBFS")}`);
+  if (r.noise != null) parts.push(`noise ${num(r.noise, " dBFS")}`);
+  if (r.strong_signals != null) {
+    const text = `strong ${num(r.strong_signals, "%")}`;
+    parts.push(r.strong_signals > 5 ? `<span class="warn">${text}</span>` : text);
+  }
+  if (r.gain != null) parts.push(`gain ${num(r.gain, " dB")}`);
+  if (r.samples_dropped) parts.push(`<span class="warn">${num(r.samples_dropped, " samples dropped")}</span>`);
+  return parts.length ? `<div class="receiver">Receiver: ${parts.join(" · ")}</div>` : "";
+};
+
 const sourceCredit = (...states) => states.some((st) =>
   ["adsbfi", "merged"].includes(st?.attributes?.data_source)
   || st?.attributes?.attribution === ADSBFI_ATTRIBUTION)
@@ -178,6 +203,8 @@ class AdsbBaseCard extends HTMLElement {
   static extraSchema = [];
   static extraLabels = {};
   static extraHelpers = {};
+  // True on cards that list aircraft: adds the "tap" option to the editor
+  static planeTap = false;
   // Shown when none of the watched entities exist
   static missing = "No ADSB Aircraft Tracker entities found";
 
@@ -226,9 +253,14 @@ class AdsbBaseCard extends HTMLElement {
     this.shadowRoot.querySelectorAll("a").forEach((el) => {
       el.addEventListener("click", (ev) => ev.stopPropagation());
     });
-    this.shadowRoot.querySelectorAll("[data-entity]").forEach((el) => {
+    this.shadowRoot.querySelectorAll("[data-entity], [data-plane]").forEach((el) => {
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
+        // An aircraft opens its details, unless the card is set to the entity
+        if (el.dataset.plane && this._config.tap !== "more-info") {
+          showAircraft(this, el.dataset.plane, el.dataset.entity);
+          return;
+        }
         if (!el.dataset.entity) return;
         this.dispatchEvent(new CustomEvent("hass-more-info", {
           detail: { entityId: el.dataset.entity }, bubbles: true, composed: true,
@@ -243,9 +275,13 @@ class AdsbBaseCard extends HTMLElement {
       schema: [
         { name: "device_id", selector: { device: { integration: DOMAIN } } },
         ...this.extraSchema,
+        ...(this.planeTap ? [{ name: "tap", default: "details", selector: { select: { mode: "dropdown", options: [
+          { value: "details", label: "Aircraft details" },
+          { value: "more-info", label: "The sensor (raw attributes)" },
+        ] } } }] : []),
         { name: "title", selector: { text: {} } },
       ],
-      computeLabel: (s) => ({ device_id: "Tracker", title: "Title", ...this.extraLabels })[s.name],
+      computeLabel: (s) => ({ device_id: "Tracker", title: "Title", tap: "Tapping an aircraft opens", ...this.extraLabels })[s.name],
       computeHelper: (s) => (s.name === "device_id"
         ? "Leave empty to use the first ADSB tracker found." : this.extraHelpers[s.name]),
     };
@@ -288,7 +324,7 @@ const aircraftRow = (a, entity, photos, mixed, showOperator = true) => {
   // The registered operator or owner, on its own line so the type keeps its room
   const operator = showOperator && a.operator && a.operator !== "Unknown" ? a.operator : "";
   return `
-        <div class="row" data-entity="${esc(entity)}">
+        <div class="row" data-entity="${esc(entity)}" data-plane="${esc(a.hex || "")}">
           ${photos ? thumbOrIcon(a) : `<ha-icon class="plane" icon="mdi:airplane"></ha-icon>`}
           <div class="main">
             <div class="line1"><span class="ident">${esc(ident)}</span>${categoryIcon(a)}${sub ? `<span class="sub">${esc(sub)}</span>` : ""}${sourceTag(a, mixed)}${route}</div>
@@ -299,6 +335,7 @@ const aircraftRow = (a, entity, photos, mixed, showOperator = true) => {
 };
 
 class AdsbAircraftTrackerCard extends AdsbBaseCard {
+  static planeTap = true;
   static watch = ["top_aircraft", "all_aircraft", "military_aircraft"];
   static extraSchema = [
     { name: "count", default: 5, selector: { number: { min: 1, max: 5, mode: "slider" } } },
@@ -372,6 +409,7 @@ class AdsbAircraftTrackerCard extends AdsbBaseCard {
 /* ----- Closest aircraft, in detail ------------------------------------- */
 
 class AdsbClosestAircraftCard extends AdsbBaseCard {
+  static planeTap = true;
   static watch = ["closest_aircraft"];
   static defaultTitle = "Closest aircraft";
   static extraSchema = [PHOTO_SCHEMA(PHOTO_BANNER_OPTIONS)];
@@ -442,7 +480,7 @@ class AdsbClosestAircraftCard extends AdsbBaseCard {
     const heroIcon = mode === "thumbnail" ? thumbOrIcon(a) : `<ha-icon class="plane" icon="mdi:airplane"></ha-icon>`;
     const heroCredit = mode === "thumbnail" && a.photo_thumbnail ? photoCredit(a) : "";
     return `
-      <ha-card data-entity="${esc(this._ids.closest_aircraft)}">
+      <ha-card data-entity="${esc(this._ids.closest_aircraft)}" data-plane="${esc(a.hex || "")}">
         <div class="header"><div class="title">${esc(title)}</div></div>
         ${photo}
         <div class="hero">
@@ -469,6 +507,7 @@ class AdsbClosestAircraftCard extends AdsbBaseCard {
 /* ----- Military alert --------------------------------------------------- */
 
 class AdsbMilitaryCard extends AdsbBaseCard {
+  static planeTap = true;
   static watch = ["military_aircraft", "military_details"];
   static defaultTitle = "Military aircraft";
   static extraSchema = [PHOTO_SCHEMA(PHOTO_THUMB_OPTIONS)];
@@ -520,7 +559,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
       const facts = [m.description && m.description !== "Unknown aircraft" ? m.description : null,
         m.distance_display && m.distance_display !== "Unknown" ? m.distance_display : null,
         alt ? altitudeText(m, alt) : null].filter(Boolean).map(esc).join(" · ");
-      rows.push(`<div class="row">${photos ? thumbOrIcon(m) : ""}<span class="ident">${esc(identOf(m))}</span>${m.alert_category !== "military" ? categoryIcon(m) : ""}<span class="facts">${facts}</span></div>`);
+      rows.push(`<div class="row" data-entity="${esc(this._ids.military_details || this._ids.military_aircraft)}" data-plane="${esc(m.hex || "")}">${photos ? thumbOrIcon(m) : ""}<span class="ident">${esc(identOf(m))}</span>${m.alert_category !== "military" ? categoryIcon(m) : ""}<span class="facts">${facts}</span></div>`);
     }
     const count = details.military_count ?? rows.length;
     return `
@@ -529,7 +568,7 @@ class AdsbMilitaryCard extends AdsbBaseCard {
           <div class="badge"><ha-icon icon="mdi:shield-airplane"></ha-icon></div>
           <div>
             <div class="headline">${esc(count)} military aircraft detected</div>
-            <div class="muted">Matched against the verified military database</div>
+            ${total !== undefined ? `<div class="muted">Among ${esc(total)} tracked aircraft</div>` : ""}
           </div>
         </div>
         ${rows.join("")}
@@ -584,6 +623,7 @@ class AdsbStatsCard extends AdsbBaseCard {
           ${notable ? tile(this._ids.notable_aircraft, esc(notableCount), "Notable", notableCount ? "warn" : "") : ""}
           ${notable && !dbLoaded(notableDb) ? tile(this._ids.notable_aircraft, `<span class="warn">✗</span>`, "Notable DB") : ""}
         </div>
+        ${receiverLine(all.receiver)}
         ${credit}
       </ha-card>`;
   }
@@ -765,6 +805,226 @@ class AdsbLogbookCard extends AdsbBaseCard {
   }
 }
 
+/* ----- Logbook browser -------------------------------------------------- */
+
+// Search the logbook file through the integration's websocket command. The
+// frame (search box, day, filter) is built once and only the results are
+// redrawn, so typing is never interrupted by a state change.
+const LOGBOOK_SEARCH = `${DOMAIN}/logbook/search`;
+const BROWSER_FILTERS = [["", "All"], ["flagged", "Military & notable"], ["uat", "UAT"]];
+
+class AdsbLogbookBrowserCard extends AdsbBaseCard {
+  static watch = ["logbook_unique_today"];
+  static defaultTitle = "Logbook Browser";
+  static missing = "No logbook found: turn on Logbook in the integration's CONFIGURE menu";
+  static extraSchema = [
+    { name: "page_size", default: 10, selector: { number: { min: 5, max: 50, mode: "slider" } } },
+  ];
+  static extraLabels = { page_size: "Sightings per page" };
+  static style = `
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 8px; }
+    .controls input { font: inherit; color: var(--primary-text-color); background: var(--secondary-background-color);
+      border: 1px solid var(--divider-color); border-radius: 8px; padding: 6px 10px; min-width: 0; color-scheme: light dark; }
+    .controls input:focus { outline: none; border-color: var(--primary-color); }
+    .q { flex: 1 1 160px; }
+    .day { flex: 0 1 150px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 8px; }
+    .chip { font: inherit; font-size: 0.85em; cursor: pointer; padding: 3px 10px; border-radius: 12px;
+      border: 1px solid var(--divider-color); background: none; color: var(--secondary-text-color); }
+    .chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .sighting { display: flex; gap: 10px; align-items: center; padding: 6px 16px; cursor: pointer; }
+    .sighting:hover { background: var(--secondary-background-color); }
+    .who { flex: 1; min-width: 0; }
+    .who > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ident { font-weight: 600; }
+    .small { font-size: 0.85em; color: var(--secondary-text-color); }
+    .when { flex: none; text-align: right; font-size: 0.85em; color: var(--secondary-text-color); white-space: nowrap; }
+    .tag { font-size: 0.75em; padding: 0 5px; border-radius: 6px; border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
+    .pager { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px 14px; font-size: 0.85em; color: var(--secondary-text-color); }
+    .pager button { font: inherit; cursor: pointer; padding: 3px 12px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); }
+    .pager button[disabled] { opacity: 0.35; cursor: default; }
+    .one { padding: 0 16px 8px; font-size: 0.85em; }
+    .one a { color: var(--primary-color); cursor: pointer; }
+  `;
+
+  static getStubConfig(hass) {
+    return { ...super.getStubConfig(hass), page_size: 5 };
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  setConfig(config) {
+    this._built = false;
+    super.setConfig(config);
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    if (hass.entities !== this._registry) {
+      this._registry = hass.entities;
+      this._ids = trackerEntities(hass, this._config.device_id);
+    }
+    const today = hass.states[this._ids.logbook_unique_today];
+    if (!today) {
+      // Logbook off: the base card's "not found" message
+      this._built = false;
+      this._render();
+      return;
+    }
+    if (!this._built) {
+      this._build();
+      this._seen = today.state;
+      this._search();
+    } else if (today.state !== this._seen) {
+      // A new aircraft today: refresh the first page, quietly
+      this._seen = today.state;
+      if (!this._offset) this._search();
+    }
+  }
+
+  get _pageSize() {
+    const n = Number(this._config.page_size ?? 10);
+    return Number.isFinite(n) ? Math.max(1, Math.min(Math.round(n), 100)) : 10;
+  }
+
+  _build() {
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this._built = true;
+    this._query = this._query || "";
+    this._day = this._day || "";
+    this._only = this._only || "";
+    this._offset = 0;
+    const title = this._config.title ?? this.constructor.defaultTitle;
+    this.shadowRoot.innerHTML = `
+      <ha-card>
+        <div class="header"><div class="title">${esc(title)}</div><div class="muted count"></div></div>
+        <div class="controls">
+          <input class="q" type="search" placeholder="Callsign, tail, hex or type" aria-label="Search the logbook" value="${esc(this._query)}">
+          <input class="day" type="date" aria-label="Day" value="${esc(this._day)}">
+        </div>
+        <div class="chips">${BROWSER_FILTERS.map(([value, label]) =>
+          `<button class="chip${value === this._only ? " on" : ""}" data-only="${value}">${label}</button>`).join("")}</div>
+        <div class="results"><div class="empty">Searching…</div></div>
+      </ha-card><style>${BASE_STYLE}${this.constructor.style}</style>`;
+    const root = this.shadowRoot;
+    const again = () => { this._offset = 0; this._search(); };
+    root.querySelector(".q").addEventListener("input", (ev) => {
+      this._query = ev.target.value;
+      clearTimeout(this._typing);
+      this._typing = setTimeout(again, 300);
+    });
+    root.querySelector(".day").addEventListener("change", (ev) => { this._day = ev.target.value; again(); });
+    root.querySelectorAll(".chip").forEach((chip) => chip.addEventListener("click", () => {
+      this._only = chip.dataset.only;
+      root.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === chip));
+      again();
+    }));
+    root.querySelector(".results").addEventListener("click", (ev) => {
+      const el = ev.target.closest("[data-act]");
+      if (!el || el.disabled) return;
+      const act = el.dataset.act;
+      if (act === "prev") this._offset = Math.max(0, this._offset - this._pageSize);
+      else if (act === "next") this._offset += this._pageSize;
+      else if (act === "plane") {
+        showAircraft(this, el.dataset.hex);
+        return;
+      } else {
+        // Back from one airframe to everything
+        this._query = "";
+        this._day = "";
+        this._offset = 0;
+        root.querySelector(".q").value = this._query;
+        root.querySelector(".day").value = "";
+      }
+      this._search();
+    });
+  }
+
+  async _search() {
+    const asked = (this._asked = (this._asked || 0) + 1);
+    const msg = { type: LOGBOOK_SEARCH, query: this._query.trim().slice(0, 40), limit: this._pageSize, offset: this._offset };
+    if (this._config.device_id) msg.device_id = this._config.device_id;
+    if (this._day) { msg.day_from = this._day; msg.day_to = this._day; }
+    if (this._only) msg.only = this._only;
+    let found, error;
+    try {
+      found = await this._hass.callWS(msg);
+    } catch (err) {
+      error = err?.message || "The logbook could not be searched";
+    }
+    // A slower, older answer must not replace a newer one
+    if (asked !== this._asked || !this._built) return;
+    this._draw(found, error);
+  }
+
+  _clock(ts) {
+    return new Date(ts * 1000).toLocaleTimeString(this._hass.locale?.language, { hour: "numeric", minute: "2-digit" });
+  }
+
+  _when(row) {
+    const first = this._clock(row.first_seen), last = this._clock(row.last_seen);
+    const times = first === last ? first : `${first} – ${last}`;
+    const day = localDay(row.day);
+    const today = new Date().toDateString() === day.toDateString();
+    const label = today ? "Today" : day.toLocaleDateString(this._hass.locale?.language, {
+      month: "short", day: "numeric", year: day.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+    return `<div>${esc(label)}</div><div>${esc(times)}</div>`;
+  }
+
+  _row(row) {
+    const tail = row.registration && row.registration !== "Unknown" ? row.registration : null;
+    const ident = row.callsign || tail || row.hex.toUpperCase();
+    const about = [row.callsign ? tail : null, row.type_description || row.aircraft_type].filter(Boolean).join(" · ");
+    const figures = [
+      row.distance_display ? `closest ${row.distance_display}` : null,
+      row.altitude_display ? `lowest ${row.altitude_display}` : null,
+      row.days_seen > 1 ? `seen on ${row.days_seen} days` : null,
+    ].filter(Boolean).join(" · ");
+    const tags = row.uat ? ' <span class="tag">UAT</span>' : "";
+    return `<div class="sighting" data-act="plane" data-hex="${esc(row.hex)}">
+      <div class="who">
+        <div><span class="ident">${esc(ident)}</span> ${categoryIcon({ alert_category: row.category })}${tags} <span class="small">${esc(about)}</span></div>
+        <div class="small">${esc(figures || row.hex.toUpperCase())}</div>
+      </div>
+      <div class="when">${this._when(row)}</div>
+    </div>`;
+  }
+
+  _draw(found, error) {
+    const root = this.shadowRoot;
+    const results = root.querySelector(".results");
+    const count = root.querySelector(".count");
+    if (error) {
+      count.textContent = "";
+      results.innerHTML = `<div class="empty">${esc(error)}</div>`;
+      return;
+    }
+    const { total, airframes, rows, offset } = found;
+    const lang = this._hass.locale?.language;
+    const n = (value) => Number(value).toLocaleString(lang);
+    count.textContent = total ? `${n(total)} sighting${total === 1 ? "" : "s"} · ${n(airframes)} aircraft` : "";
+    const filtered = this._query || this._day || this._only;
+    if (!rows.length) {
+      const since = found.logging_since
+        ? ` Logging since ${esc(localDay(found.logging_since).toLocaleDateString(lang, { month: "short", day: "numeric", year: "numeric" }))}.` : "";
+      results.innerHTML = `<div class="empty">${filtered ? "Nothing in the logbook matches." : "The logbook is empty so far."}${since}</div>`;
+      return;
+    }
+    const one = /^~?[0-9a-f]{6}$/i.test(this._query.trim())
+      ? `<div class="one"><a data-act="all">← All aircraft</a></div>` : "";
+    const last = offset + rows.length;
+    results.innerHTML = `${one}${rows.map((row) => this._row(row)).join("")}
+      <div class="pager">
+        <button data-act="prev"${offset ? "" : " disabled"}>‹ Newer</button>
+        <span>${n(offset + 1)}–${n(last)} of ${n(total)}</span>
+        <button data-act="next"${last < total ? "" : " disabled"}>Older ›</button>
+      </div>`;
+  }
+}
+
 /* ----- Polar "radar" ---------------------------------------------------- */
 
 // Label of the display unit of distance -> units per statute mile. All the
@@ -929,6 +1189,7 @@ const placeLabel = (x, y, width, half, taken, force = false) => {
 };
 
 class AdsbRadarCard extends AdsbBaseCard {
+  static planeTap = true;
   static watch = ["all_aircraft"];
   static defaultTitle = "Radar";
   static extraSchema = [
@@ -1306,6 +1567,214 @@ class AdsbRadarCard extends AdsbBaseCard {
   }
 }
 
+/* ----- Aircraft details dialog ------------------------------------------ */
+
+// One aircraft in full, opened by tapping it on any card: as tracked now, or
+// put together from the aircraft database and the logbook when it is not in
+// range. Lives on the page (not in a card) so it can cover the dashboard.
+const AIRCRAFT_DETAILS = `${DOMAIN}/aircraft/details`;
+const SOURCE_NAMES = { local: "Your receiver", adsbfi: "adsb.fi" };
+
+class AdsbAircraftDialog extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._onKey = (ev) => { if (ev.key === "Escape") this.close(); };
+  }
+
+  open({ hass, hex, deviceId, entity }) {
+    this._hass = hass;
+    this._entity = entity;
+    this._returnFocus = document.activeElement;
+    this._asked = (this._asked || 0) + 1;
+    const asked = this._asked;
+    this._draw(null, hex);
+    document.addEventListener("keydown", this._onKey);
+    const msg = { type: AIRCRAFT_DETAILS, hex };
+    if (deviceId) msg.device_id = deviceId;
+    hass.callWS(msg).then(
+      (found) => { if (asked === this._asked && this.isConnected) this._draw(found, hex); },
+      (err) => { if (asked === this._asked && this.isConnected) this._draw(null, hex, err?.message || "Could not load this aircraft"); },
+    );
+  }
+
+  close() {
+    document.removeEventListener("keydown", this._onKey);
+    this._asked = (this._asked || 0) + 1;
+    this.remove();
+    this._returnFocus?.focus?.();
+  }
+
+  _date(value, withYear = false) {
+    const day = typeof value === "number" ? new Date(value * 1000) : localDay(value);
+    const lang = this._hass.locale?.language;
+    if (new Date().toDateString() === day.toDateString()) return "today";
+    return day.toLocaleDateString(lang, { month: "short", day: "numeric",
+      year: withYear || day.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined });
+  }
+
+  _clock(ts) {
+    return new Date(ts * 1000).toLocaleTimeString(this._hass.locale?.language, { hour: "numeric", minute: "2-digit" });
+  }
+
+  _body(found) {
+    const a = found.aircraft;
+    const ident = identOf(a);
+    const hexText = String(a.hex || "").toUpperCase();
+    const tail = a.tail && a.tail !== "Unknown" ? a.tail : null;
+    const cat = CATEGORIES[a.alert_category];
+    const year = /^(19|20)\d\d$/.test(String(a.year ?? "")) ? `built ${a.year}` : null;
+    const type = [a.description && a.description !== "Unknown aircraft" ? a.description : null,
+      a.aircraft_type && !(a.description || "").includes(a.aircraft_type) ? a.aircraft_type : null, year]
+      .filter(Boolean).join(" · ");
+    const known = (value) => value && value !== "Unknown";
+    const fact = (label, value) => (value ? `<div class="fact"><span class="label">${label}</span><span>${value}</span></div>` : "");
+    const who = [
+      fact("Operator", known(a.operator) ? esc(a.operator) : ""),
+      fact("Registered owner", known(a.owner) && a.owner !== a.operator ? esc(a.owner) : ""),
+      fact("Category", cat ? `<ha-icon icon="${cat[0]}" style="color: ${cat[2]}"></ha-icon> ${esc(cat[1])}` : ""),
+    ].join("");
+    const route = a.route_origin && a.route_destination ? `
+      <div class="routebox">
+        <div class="stop"><div class="code">${esc(a.route_origin)}</div><div class="city">${esc(a.route_origin_name)}</div></div>
+        <ha-icon icon="mdi:airplane"></ha-icon>
+        <div class="stop"><div class="code">${esc(a.route_destination)}</div><div class="city">${esc(a.route_destination_name)}</div></div>
+      </div>` : "";
+
+    let now;
+    if (found.tracked) {
+      const alt = Number(a.altitude_ft) || 0;
+      const vr = Number(a.vertical_rate_fpm) || 0;
+      const trend = vr > 300 ? ` <ha-icon icon="mdi:arrow-top-right"></ha-icon>` : vr < -300 ? ` <ha-icon icon="mdi:arrow-bottom-right"></ha-icon>` : "";
+      const heading = typeof a.heading === "number" ? `${Math.round(a.heading)}° ${compass(a.heading)}` : "";
+      const stat = (label, value) => (value ? `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div></div>` : "");
+      const heard = [a.uat ? "UAT (978 MHz)" : null, SOURCE_NAMES[a.source] || null,
+        a.position_derived ? "position from MLAT or TIS-B" : null].filter(Boolean).join(" · ");
+      const emergency = a.emergency && a.emergency !== "none"
+        ? `<div class="emergency">Emergency: ${esc(a.emergency)}</div>` : "";
+      now = `${emergency}<div class="stats">
+          ${stat("Distance", a.distance_display !== "Unknown" ? `${esc(a.distance_display)}${typeof a.direction === "number" ? ` ${compass(a.direction)}` : ""}` : "")}
+          ${stat("Altitude", a.on_ground ? "Ground" : alt ? `${esc(altitudeText(a, alt))}${trend}` : "")}
+          ${stat("Speed", a.speed_kts ? esc(speedText(a)) : "")}
+          ${stat("Heading", heading)}
+          ${stat("Squawk", a.squawk ? esc(a.squawk) : "")}
+        </div>${heard ? `<div class="small pad">Heard by: ${esc(heard)}</div>` : ""}`;
+    } else {
+      now = `<div class="note">Not in range right now.</div>`;
+    }
+
+    let history = "";
+    const h = found.history;
+    if (h) {
+      const totals = [
+        `Seen on <b>${esc(h.days_seen)}</b> day${h.days_seen === 1 ? "" : "s"}`,
+        `first ${esc(this._date(h.first_seen, true))}`,
+        h.distance_display && h.distance_display !== "Unknown" ? `closest ${esc(h.distance_display)}` : null,
+        h.altitude_display && h.altitude_display !== "Unknown" ? `lowest ${esc(h.altitude_display)}` : null,
+      ].filter(Boolean).join(" · ");
+      const days = h.days.map((d) => {
+        const first = this._clock(d.first_seen), last = this._clock(d.last_seen);
+        return `<div class="day"><span class="when">${esc(this._date(d.day))}</span><span class="call">${esc(d.callsign || "")}</span><span class="small">${esc(first === last ? first : `${first} – ${last}`)}</span></div>`;
+      }).join("");
+      const more = h.days_seen > h.days.length ? `<div class="small pad">and ${esc(h.days_seen - h.days.length)} earlier day${h.days_seen - h.days.length === 1 ? "" : "s"}</div>` : "";
+      history = `<div class="section">In your logbook</div><div class="pad">${totals}</div>${days}${more}`;
+    } else if (found.logbook) {
+      history = `<div class="section">In your logbook</div><div class="small pad">Not logged yet.</div>`;
+    }
+
+    const links = [
+      found.link ? `<a href="${esc(found.link)}" target="_blank" rel="noopener noreferrer">Open on the map</a>` : null,
+      this._entity ? `<a class="entity" href="#">Sensor attributes</a>` : null,
+    ].filter(Boolean).join("");
+    const credit = a.source === "adsbfi" || a.position_source === "adsbfi"
+      ? `<div class="small pad"><a href="https://adsb.fi" target="_blank" rel="noopener noreferrer">${ADSBFI_ATTRIBUTION}</a></div>` : "";
+    return `
+      ${a.photo_large ? `<div class="photo"><img src="${esc(a.photo_large)}" alt="${esc(ident)}">${photoCredit(a)}</div>` : ""}
+      <div class="head">
+        <div>
+          <div class="ident" id="adsb-dialog-title">${esc(ident)}</div>
+          <div class="small">${esc([tail && tail !== ident ? tail : null, hexText !== ident ? hexText : null].filter(Boolean).join(" · "))}</div>
+        </div>
+      </div>
+      ${type ? `<div class="pad">${esc(type)}</div>` : ""}
+      ${who}${route}${now}${history}${credit}
+      ${links ? `<div class="links">${links}</div>` : ""}`;
+  }
+
+  _draw(found, hex, error) {
+    const body = found ? this._body(found)
+      : `<div class="head"><div class="ident" id="adsb-dialog-title">${esc(String(hex).toUpperCase())}</div></div>
+         <div class="note">${error ? esc(error) : "Loading…"}</div>`;
+    this.shadowRoot.innerHTML = `
+      <div class="backdrop">
+        <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="adsb-dialog-title">
+          <button class="close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>
+          ${body}
+        </div>
+      </div><style>${BASE_STYLE}${AdsbAircraftDialog.style}</style>`;
+    const root = this.shadowRoot;
+    root.querySelector(".backdrop").addEventListener("click", (ev) => {
+      if (ev.target.classList.contains("backdrop")) this.close();
+    });
+    root.querySelector(".close").addEventListener("click", () => this.close());
+    root.querySelector("a.entity")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const entityId = this._entity;
+      this.close();
+      document.querySelector("home-assistant")?.dispatchEvent(new CustomEvent("hass-more-info", {
+        detail: { entityId }, bubbles: true, composed: true,
+      }));
+    });
+    root.querySelector(".close").focus();
+  }
+}
+
+AdsbAircraftDialog.style = `
+  :host { position: fixed; inset: 0; z-index: 120; color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); font-size: 14px; line-height: 1.4; }
+  .backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+  .sheet { position: relative; width: 100%; max-width: 440px; max-height: 100%; overflow-y: auto; background: var(--card-background-color, var(--primary-background-color)); border-radius: var(--ha-card-border-radius, 12px); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5); padding-bottom: 12px; }
+  .close { position: absolute; top: 8px; right: 8px; z-index: 1; width: 36px; height: 36px; border: none; border-radius: 50%; cursor: pointer; background: rgba(0, 0, 0, 0.45); color: #fff; display: flex; align-items: center; justify-content: center; }
+  .close:focus-visible { outline: 2px solid var(--primary-color); }
+  .photo img { display: block; width: 100%; max-height: 260px; object-fit: cover; }
+  .photo .credit { padding: 4px 16px 0; }
+  .head { padding: 14px 56px 2px 16px; }
+  .ident { font-size: 1.7em; font-weight: 700; line-height: 1.2; }
+  .small { font-size: 0.85em; color: var(--secondary-text-color); }
+  .pad { padding: 2px 16px; }
+  .note { padding: 12px 16px; color: var(--secondary-text-color); }
+  .fact { display: flex; justify-content: space-between; gap: 16px; padding: 3px 16px; }
+  .fact .label, .stat .label { color: var(--secondary-text-color); }
+  .fact span:last-child { text-align: right; }
+  .fact ha-icon { --mdc-icon-size: 18px; }
+  .routebox { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 16px 4px; padding: 10px 14px; border-radius: 10px; background: var(--secondary-background-color); }
+  .routebox ha-icon { color: var(--primary-color); transform: rotate(90deg); }
+  .stop { min-width: 0; }
+  .stop:last-child { text-align: right; }
+  .code { font-size: 1.3em; font-weight: 700; }
+  .city { font-size: 0.85em; color: var(--secondary-text-color); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; padding: 10px 16px 6px; }
+  .stat { padding: 8px 10px; border-radius: 10px; background: var(--secondary-background-color); }
+  .stat .label { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .value { font-size: 1.15em; font-weight: 600; }
+  .stat ha-icon { --mdc-icon-size: 16px; }
+  .emergency { margin: 8px 16px 0; padding: 8px 12px; border-radius: 10px; background: var(--error-color); color: #fff; font-weight: 600; }
+  .section { padding: 12px 16px 2px; font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--secondary-text-color); }
+  .day { display: flex; gap: 10px; align-items: baseline; padding: 2px 16px; }
+  .day .when { flex: none; width: 5.5em; }
+  .day .call { flex: 1; min-width: 0; font-weight: 600; }
+  .links { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 16px 4px; }
+  .links a, .pad a { color: var(--primary-color); text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
+`;
+
+// Open the details of one aircraft from a card
+const showAircraft = (card, hex, entity) => {
+  document.querySelector("adsb-aircraft-dialog")?.remove();
+  const dialog = document.createElement("adsb-aircraft-dialog");
+  document.body.appendChild(dialog);
+  dialog.open({ hass: card._hass, hex, deviceId: card._config?.device_id, entity });
+};
+
 /* ----- Registration ----------------------------------------------------- */
 
 const CARDS = [
@@ -1319,12 +1788,17 @@ const CARDS = [
     "Tracked aircraft, closest distance, military count and database health."],
   ["adsb-logbook-card", AdsbLogbookCard, "ADSB Logbook",
     "What your receiver has seen: unique aircraft today by the hour, most common and newest types, and your records. Needs the logbook turned on."],
+  ["adsb-logbook-browser-card", AdsbLogbookBrowserCard, "ADSB Logbook Browser",
+    "Search everything your receiver has logged by callsign, tail, hex or type, day by day. Tap an aircraft for every day it was seen. Needs the logbook turned on."],
   ["adsb-radar-card", AdsbRadarCard, "ADSB Radar",
     "Aircraft around your home by bearing and distance, with range rings, trails and nearby airports. Tap one for details."],
 ];
 
 const registerCards = () => {
   window.customCards = window.customCards || [];
+  if (!window.customElements.get("adsb-aircraft-dialog")) {
+    window.customElements.define("adsb-aircraft-dialog", AdsbAircraftDialog);
+  }
   for (const [type, cls, name, description] of CARDS) {
     if (window.customElements.get(type)) continue;
     window.customElements.define(type, cls);

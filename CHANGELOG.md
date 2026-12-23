@@ -10,6 +10,37 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Aircraft details.** Tap an aircraft on any card and a dialog shows it in
+  full: photo, type and year built, operator and registered owner, route, and
+  its distance, altitude, speed, heading and squawk while it is in range. With
+  the logbook on it also shows the days you have seen it, and how close and
+  how low it has come. It works for aircraft that are no longer in range,
+  from the Logbook Browser.
+- **Logbook Browser card.** A seventh dashboard card that searches everything
+  the logbook holds: type part of a callsign, tail number, hex or type code,
+  pick a day, or keep only military and notable aircraft or UAT. Each line is
+  one aircraft on one day with how close and how low it came; tap it for every
+  that aircraft's details and the days it was seen. Needs the logbook turned on.
+- **Receiver health sensors.** The feeder's `stats.json`, the file beside its
+  `aircraft.json` that graphs1090 draws from, is read once a minute and turned
+  into sensors: message rate (total, from your radio, from the network), signal,
+  peak signal and noise in dBFS, strong signals as a percentage, gain, dropped
+  samples and the furthest position of the last minute. Only the figures your
+  feeder reports get a sensor, so a feeder with no radio of its own gets the
+  message rate and range but no signal or gain. Nothing to set up. (#21)
+- **Receiver line on the stats card**, under the tiles: message rate, signal,
+  noise, strong signals and gain. Strong signals turn red above 5%.
+- **The settings show whether receiver stats were found**, with the other
+  feeder paths under CONFIGURE → Basic Connection & Data Settings.
+
+### Changed
+- **Tapping an aircraft opens its details, not the sensor.** The nearest,
+  closest, military and radar cards used to open the sensor's attribute list.
+  Set `tap: more-info` on a card (or pick it in the card editor) to keep that;
+  the dialog also has a **Sensor attributes** link. Tiles that are not an
+  aircraft, like the stats and the logbook records, are unchanged.
+
 ## [1.16.2] - 2026-12-22
 
 ### Changed

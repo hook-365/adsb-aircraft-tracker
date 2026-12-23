@@ -97,6 +97,21 @@ def no_uat_discovery(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_receiver_stats(request, monkeypatch):
+    """Tests don't read the feeder's stats.json unless marked `receiver_stats`."""
+    if "receiver_stats" not in request.keywords:
+        monkeypatch.setattr(
+            "custom_components.adsb_aircraft_tracker.coordinator.stats_path_for",
+            lambda _path: None,
+        )
+        monkeypatch.setattr(
+            "custom_components.adsb_aircraft_tracker.config_flow.stats_path_for",
+            lambda _path: None,
+        )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def config_dir(hass, tmp_path):
     """Give every test its own config directory (the logbook writes there)."""
     hass.config.config_dir = str(tmp_path)
