@@ -91,6 +91,8 @@ sensors, so they sit under **Diagnostic** on the device page.
 The same figures are in the `receiver` attribute of `sensor.adsb_all_aircraft`.
 They go unavailable while the feeder is down or adsb.fi is standing in for it.
 
+To put them on a dashboard, see the [receiver panel](cards.md#receiver-panel).
+
 Example: tell me when the message rate collapses.
 
 ```yaml

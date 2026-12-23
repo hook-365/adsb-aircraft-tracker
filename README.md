@@ -42,6 +42,7 @@ offers you the update, so you can see what changed before you install it.
 - [Notifications](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md) for military, low, overhead, emergency and watched aircraft
 - Notable aircraft: police, air ambulance, government and more
 - [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) of the aircraft and types you've seen
+- [Receiver health sensors](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/entities.md#receiver-sensors): message rate, signal, noise and gain
 - [Voice / Assist](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/voice.md) support
 - Configured in the UI, no restart needed
 
@@ -95,7 +96,7 @@ Six cards load with the integration; there is nothing to install. Edit a dashboa
 - **ADSB Aircraft Tracker**: the nearest 1–5 aircraft with callsign, route, distance, altitude and operator
 - **ADSB Closest Aircraft**: the closest aircraft in detail, with its photo and route
 - **ADSB Military Alert**: all clear, or a list of the military aircraft detected
-- **ADSB Stats**: tracked aircraft, closest distance and military count
+- **ADSB Stats**: tracked aircraft, closest distance and military count, and your receiver's message rate and signal
 - **ADSB Radar**: aircraft around your home by bearing and distance, with range rings, trails and nearby airports
 - **ADSB Logbook**: today's count, common and new types, and your records (needs the [logbook](#logbook) turned on)
 
@@ -109,8 +110,8 @@ The logbook is off by default. Turn it on under **CONFIGURE → Logbook** to kee
 
 | Page | What is in it |
 |------|---------------|
-| [Configuration](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md) | Initial setup, the data sources (adsb.fi, fallback and merged mode), units, Flightradar24 receivers and the advanced options |
-| [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) | The six built-in cards, their YAML options, the radar card and photos on the cards |
+| [Configuration](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md) | Initial setup, the data sources (adsb.fi, fallback and merged mode), UAT, receiver stats, units, Flightradar24 receivers and the advanced options |
+| [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) | The six built-in cards, their YAML options, the radar card, photos on the cards and a receiver panel |
 | [Notifications](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md) | Military, low, overhead, emergency, watched and notable aircraft alerts, quiet hours and snooze, alert events, your own wording |
 | [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) | The local history of what your receiver has seen: export, clear and the new type alert |
 | [Voice / Assist Support](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/voice.md) | Setup, the seven intents with example phrases, TTS-friendly output |

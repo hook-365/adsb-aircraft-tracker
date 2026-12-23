@@ -57,6 +57,71 @@ photos: thumbnail # optional, photo in the details of the aircraft you tap; none
 
 The range never goes beyond 150 miles (240 km, 130 nm), whatever `range` or your distance limit say; aircraft further out are counted in the corner ("+3 beyond 150 mi"). Tap the range, top right, to zoom: near, mid and the most (15, 50 and 150 mi; 25, 80 and 240 km; 15, 50 and 130 nm), then back to the automatic range. The zoom is not saved. The trails are kept in the browser only, from the moment the card is opened. With [adsb.fi merged in](configuration.md#using-adsbfi), aircraft only adsb.fi sees are drawn hollow. Airport and runway outlines are from [OurAirports](https://ourairports.com/data/), which is in the public domain. They ship with the integration (`frontend/airports.json`, rebuilt with `scripts/update-airports.sh`); nothing is asked of OurAirports while it runs.
 
+## Receiver panel
+
+The stats card's **Receiver** line is the summary: message rate, signal,
+noise, strong signals and gain, whichever your feeder reports. It needs no
+option, and it is not shown when the feeder reports none of them. Strong
+signals turn red above 5%, and so does a count of dropped samples.
+
+For the detail and the history, the [receiver sensors](entities.md#receiver-sensors)
+work in Home Assistant's own cards. This is a whole receiver panel: the
+figures, then graphs of the last day. Leave out the sensors your feeder does
+not have (one with no radio of its own has only the message rates and range).
+
+```yaml
+type: vertical-stack
+cards:
+  - type: entities
+    title: Receiver
+    entities:
+      - entity: sensor.adsb_receiver_message_rate
+        name: Message rate
+      - entity: sensor.adsb_receiver_signal
+        name: Signal
+      - entity: sensor.adsb_receiver_noise
+        name: Noise
+      - entity: sensor.adsb_receiver_strong_signals
+        name: Strong signals
+      - entity: sensor.adsb_receiver_gain
+        name: Gain
+      - entity: sensor.adsb_receiver_max_range
+        name: Max range (last minute)
+  - type: history-graph
+    title: Message rate
+    hours_to_show: 24
+    entities:
+      - entity: sensor.adsb_receiver_local_message_rate
+        name: Radio
+      - entity: sensor.adsb_receiver_remote_message_rate
+        name: Network
+  - type: history-graph
+    title: Signal and noise
+    hours_to_show: 24
+    entities:
+      - entity: sensor.adsb_receiver_signal
+        name: Signal
+      - entity: sensor.adsb_receiver_peak_signal
+        name: Peak
+      - entity: sensor.adsb_receiver_noise
+        name: Noise
+```
+
+A gauge is a quick read on the gain: green while few messages are too loud,
+red when the tuner is being overdriven.
+
+```yaml
+type: gauge
+entity: sensor.adsb_receiver_strong_signals
+name: Strong signals
+min: 0
+max: 20
+severity:
+  green: 0
+  yellow: 3
+  red: 5
+```
+
 ## Photos on the cards
 
 ![Closest-aircraft card with a photo banner, nearest-aircraft list with thumbnails, and the same cards with photos off](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/card-photos.png)
