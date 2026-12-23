@@ -122,6 +122,8 @@ The range never goes beyond 150 miles (240 km, 130 nm), whatever `range` or your
 
 *From a feeder with no radio of its own, so there is no signal, noise or gain.*
 
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/stats-card.png" alt="ADSB Stats card: tracked aircraft, closest distance and military count, with a Receiver line showing the message rate" width="340">
+
 The stats card's **Receiver** line is the summary: message rate, signal,
 noise, strong signals and gain, whichever your feeder reports. It needs no
 option, and it is not shown when the feeder reports none of them. Strong

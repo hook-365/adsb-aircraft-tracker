@@ -10,13 +10,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-- **Tapping an aircraft opens its details, not the sensor.** The nearest,
-  closest, military and radar cards used to open the sensor's attribute list.
-  Set `tap: more-info` on a card (or pick it in the card editor) to keep that;
-  the dialog also has a **Sensor attributes** link. Tiles that are not an
-  aircraft, like the stats and the logbook records, are unchanged.
-
 ### Added
 - **Aircraft details.** Tap an aircraft on any card and a dialog shows it in
   full: photo, type and year built, operator and registered owner, route, and
@@ -40,6 +33,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   noise, strong signals and gain. Strong signals turn red above 5%.
 - **The settings show whether receiver stats were found**, with the other
   feeder paths under CONFIGURE → Basic Connection & Data Settings.
+
+### Changed
+- **Tapping an aircraft opens its details, not the sensor.** The nearest,
+  closest, military and radar cards used to open the sensor's attribute list.
+  Set `tap: more-info` on a card (or pick it in the card editor) to keep that;
+  the dialog also has a **Sensor attributes** link. Tiles that are not an
+  aircraft, like the stats and the logbook records, are unchanged.
 
 ## [1.16.2] - 2026-12-22
 
