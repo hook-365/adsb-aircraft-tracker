@@ -4,7 +4,7 @@
 
 The integration ships seven dashboard cards. There's nothing to install: they load automatically with the integration. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**. The picker previews each card with your live traffic, photos included; pick one and it's done.
 
-![Home Assistant's Add card picker showing four ADSB cards with live previews: the aircraft tracker, closest aircraft, military alert and stats](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/card-picker.png)
+<img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/dashboard-cards.png" alt="The seven ADSB cards in Home Assistant's Add card picker with live previews, plus two tiles that are not cards: a receiver panel built from the receiver sensors, and the details that open when you tap an aircraft" width="720">
 
 | Card | Shows |
 |------|-------|
