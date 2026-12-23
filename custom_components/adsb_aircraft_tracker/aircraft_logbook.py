@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS sightings (
     uat INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, hex)
 );
+CREATE INDEX IF NOT EXISTS sightings_hex ON sightings (hex);
 CREATE TABLE IF NOT EXISTS types (
     type_code TEXT PRIMARY KEY,
     first_seen INTEGER NOT NULL,
@@ -174,6 +175,11 @@ class _Loaded:
     records: dict[str, Record] = field(default_factory=dict)
     day_counts: dict[str, int] = field(default_factory=dict)
     week_hexes: set[str] = field(default_factory=set)
+
+
+SEARCH_FLAGGED = "flagged"
+SEARCH_UAT = "uat"
+SEARCH_MAX_ROWS = 100
 
 
 class Logbook:
@@ -544,6 +550,79 @@ class Logbook:
                     for name, r in snap["records"]
                 ],
             )
+
+    # -- search -----------------------------------------------------------
+    def search(
+        self,
+        query: str = "",
+        day_from: str | None = None,
+        day_to: str | None = None,
+        only: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Find per-day sightings in the file, newest first (executor).
+
+        Reads the file, so flush first. `query` is looked for anywhere in
+        the hex, callsign, registration and type code; a six-character hex
+        is that one airframe. `only` is "flagged" (military or notable) or
+        "uat". Days are ISO dates, both inclusive. Each row also says on how
+        many days that airframe has been logged.
+        """
+        where, args = [], []
+        text = (query or "").strip().lower()
+        if text:
+            like = "%" + "".join("\\" + c if c in "\\%_" else c for c in text) + "%"
+            where.append(
+                "(lower(hex) LIKE ? ESCAPE '\\' OR lower(ifnull(callsign, '')) LIKE ? ESCAPE '\\'"
+                " OR lower(ifnull(registration, '')) LIKE ? ESCAPE '\\'"
+                " OR lower(ifnull(type_code, '')) LIKE ? ESCAPE '\\')"
+            )
+            args += [like] * 4
+        if day_from:
+            where.append("day >= ?")
+            args.append(day_from)
+        if day_to:
+            where.append("day <= ?")
+            args.append(day_to)
+        if only == SEARCH_FLAGGED:
+            where.append("category IS NOT NULL AND category != ''")
+        elif only == SEARCH_UAT:
+            where.append("uat = 1")
+        clause = " WHERE " + " AND ".join(where) if where else ""
+        limit = max(1, min(int(limit), SEARCH_MAX_ROWS))
+        offset = max(0, int(offset))
+        with self._db() as db:
+            total, airframes = db.execute(
+                f"SELECT COUNT(*), COUNT(DISTINCT hex) FROM sightings{clause}", args
+            ).fetchone()
+            rows = [
+                {
+                    "day": row[0],
+                    "hex": row[1],
+                    "first_seen": row[2],
+                    "last_seen": row[3],
+                    "callsign": row[4],
+                    "registration": row[5],
+                    "aircraft_type": row[6],
+                    "min_distance_mi": row[7],
+                    "min_altitude_ft": row[8],
+                    "category": row[9] or None,
+                    "derived_position": bool(row[10]),
+                    "uat": bool(row[11]),
+                    "days_seen": row[12],
+                }
+                for row in db.execute(
+                    "SELECT day, hex, first_seen, last_seen, callsign, registration,"
+                    " type_code, min_distance_mi, min_altitude_ft, category,"
+                    " derived_position, uat,"
+                    " (SELECT COUNT(*) FROM sightings d WHERE d.hex = sightings.hex)"
+                    f" FROM sightings{clause}"
+                    " ORDER BY last_seen DESC, hex LIMIT ? OFFSET ?",
+                    [*args, limit, offset],
+                )
+            ]
+        return {"total": total, "airframes": airframes, "offset": offset, "rows": rows}
 
     # -- export and clear -------------------------------------------------
     def export(

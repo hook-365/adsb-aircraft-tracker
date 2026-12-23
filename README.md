@@ -36,7 +36,7 @@ offers you the update, so you can see what changed before you install it.
 
 ## Features
 
-- Six built-in [dashboard cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md)
+- Seven built-in [dashboard cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md)
 - Aircraft tracking around your home, with routes and photos
 - Works with any tar1090 / readsb / dump1090 feeder, or [adsb.fi](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md#using-adsbfi) with no receiver
 - [Notifications](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md) for military, low, overhead, emergency and watched aircraft
@@ -91,7 +91,7 @@ Everything else (alerts, units, notable aircraft, the logbook, photos) is under 
 
 ## Dashboard cards
 
-Six cards load with the integration; there is nothing to install. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**.
+Seven cards load with the integration; there is nothing to install. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**.
 
 - **ADSB Aircraft Tracker**: the nearest 1–5 aircraft with callsign, route, distance, altitude and operator
 - **ADSB Closest Aircraft**: the closest aircraft in detail, with its photo and route
@@ -99,19 +99,20 @@ Six cards load with the integration; there is nothing to install. Edit a dashboa
 - **ADSB Stats**: tracked aircraft, closest distance and military count, and your receiver's message rate and signal
 - **ADSB Radar**: aircraft around your home by bearing and distance, with range rings, trails and nearby airports
 - **ADSB Logbook**: today's count, common and new types, and your records (needs the [logbook](#logbook) turned on)
+- **ADSB Logbook Browser**: search the logbook by callsign, tail, hex or type (needs the [logbook](#logbook) turned on)
 
 The cards find your tracker's entities by themselves. See [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) for options and YAML.
 
 ## Logbook
 
-The logbook is off by default. Turn it on under **CONFIGURE → Logbook** to keep a local history of the aircraft your receiver has seen: unique aircraft per day, types seen for the first time, and your records. The ADSB Logbook card and the logbook sensors only work while it is on. See [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md).
+The logbook is off by default. Turn it on under **CONFIGURE → Logbook** to keep a local history of the aircraft your receiver has seen: unique aircraft per day, types seen for the first time, and your records. The ADSB Logbook and Logbook Browser cards and the logbook sensors only work while it is on. See [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md).
 
 ## Documentation
 
 | Page | What is in it |
 |------|---------------|
 | [Configuration](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/configuration.md) | Initial setup, the data sources (adsb.fi, fallback and merged mode), UAT, receiver stats, units, Flightradar24 receivers and the advanced options |
-| [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) | The six built-in cards, their YAML options, the radar card, photos on the cards and a receiver panel |
+| [Dashboard Cards](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/cards.md) | The seven built-in cards, their YAML options, the radar card, the logbook browser, photos on the cards and a receiver panel |
 | [Notifications](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/notifications.md) | Military, low, overhead, emergency, watched and notable aircraft alerts, quiet hours and snooze, alert events, your own wording |
 | [Logbook](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/logbook.md) | The local history of what your receiver has seen: export, clear and the new type alert |
 | [Voice / Assist Support](https://github.com/hook-365/adsb-aircraft-tracker/blob/main/docs/voice.md) | Setup, the seven intents with example phrases, TTS-friendly output |

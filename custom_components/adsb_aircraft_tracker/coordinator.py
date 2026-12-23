@@ -11,6 +11,7 @@ import re
 import math
 import os
 from array import array
+from functools import partial
 from datetime import datetime, timedelta
 from collections.abc import Iterable
 from typing import Any, NamedTuple
@@ -1138,6 +1139,35 @@ class ADSBDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.exception("Could not write the logbook at %s", logbook.path)
             # Keep the changes for the next flush
             logbook.requeue(snap)
+
+    async def async_search_logbook(self, **criteria: Any) -> dict[str, Any]:
+        """Search the logbook file; see Logbook.search for the criteria.
+
+        Distances and altitudes also come formatted in the units in use.
+        """
+        logbook = self.logbook
+        async with self._logbook_lock:
+            # The file is a minute behind memory
+            await self._async_write_logbook()
+            found = await self.hass.async_add_executor_job(
+                partial(logbook.search, **criteria)
+            )
+        for row in found["rows"]:
+            distance, altitude = row["min_distance_mi"], row["min_altitude_ft"]
+            row["distance_display"] = (
+                self.format_distance(distance) if distance is not None else None
+            )
+            row["altitude_display"] = (
+                self.format_altitude(altitude) if altitude is not None else None
+            )
+            row["type_description"] = (
+                self.get_aircraft_type_info(row["aircraft_type"]).get("description")
+                if (row["aircraft_type"] or "").upper() in self.aircraft_types_db else None
+            )
+        found["logging_since"] = (
+            logbook.start_day.isoformat() if logbook.start_day else None
+        )
+        return found
 
     async def async_export_logbook(
         self, fmt: str, days: int | None

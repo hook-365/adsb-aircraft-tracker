@@ -11,6 +11,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Logbook Browser card.** A seventh dashboard card that searches everything
+  the logbook holds: type part of a callsign, tail number, hex or type code,
+  pick a day, or keep only military and notable aircraft or UAT. Each line is
+  one aircraft on one day with how close and how low it came; tap it for every
+  day that aircraft was seen. Needs the logbook turned on.
 - **Receiver health sensors.** The feeder's `stats.json`, the file beside its
   `aircraft.json` that graphs1090 draws from, is read once a minute and turned
   into sensors: message rate (total, from your radio, from the network), signal,

@@ -9,6 +9,7 @@
  *   custom:adsb-military-card           all-clear / military aircraft alert
  *   custom:adsb-stats-card              tracked count, closest, military, DB
  *   custom:adsb-logbook-card            what the receiver has seen (logbook on)
+ *   custom:adsb-logbook-browser-card  search the logbook (logbook on)
  *   custom:adsb-radar-card              aircraft around home by bearing and distance
  *
  * Aircraft the integration has put in a category (military, or with the
@@ -786,6 +787,223 @@ class AdsbLogbookCard extends AdsbBaseCard {
   }
 }
 
+/* ----- Logbook browser -------------------------------------------------- */
+
+// Search the logbook file through the integration's websocket command. The
+// frame (search box, day, filter) is built once and only the results are
+// redrawn, so typing is never interrupted by a state change.
+const LOGBOOK_SEARCH = `${DOMAIN}/logbook/search`;
+const BROWSER_FILTERS = [["", "All"], ["flagged", "Military & notable"], ["uat", "UAT"]];
+
+class AdsbLogbookBrowserCard extends AdsbBaseCard {
+  static watch = ["logbook_unique_today"];
+  static defaultTitle = "Logbook Browser";
+  static missing = "No logbook found: turn on Logbook in the integration's CONFIGURE menu";
+  static extraSchema = [
+    { name: "page_size", default: 10, selector: { number: { min: 5, max: 50, mode: "slider" } } },
+  ];
+  static extraLabels = { page_size: "Sightings per page" };
+  static style = `
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 8px; }
+    .controls input { font: inherit; color: var(--primary-text-color); background: var(--secondary-background-color);
+      border: 1px solid var(--divider-color); border-radius: 8px; padding: 6px 10px; min-width: 0; color-scheme: light dark; }
+    .controls input:focus { outline: none; border-color: var(--primary-color); }
+    .q { flex: 1 1 160px; }
+    .day { flex: 0 1 150px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 8px; }
+    .chip { font: inherit; font-size: 0.85em; cursor: pointer; padding: 3px 10px; border-radius: 12px;
+      border: 1px solid var(--divider-color); background: none; color: var(--secondary-text-color); }
+    .chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .sighting { display: flex; gap: 10px; align-items: center; padding: 6px 16px; cursor: pointer; }
+    .sighting:hover { background: var(--secondary-background-color); }
+    .who { flex: 1; min-width: 0; }
+    .who > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ident { font-weight: 600; }
+    .small { font-size: 0.85em; color: var(--secondary-text-color); }
+    .when { flex: none; text-align: right; font-size: 0.85em; color: var(--secondary-text-color); white-space: nowrap; }
+    .tag { font-size: 0.75em; padding: 0 5px; border-radius: 6px; border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
+    .pager { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px 14px; font-size: 0.85em; color: var(--secondary-text-color); }
+    .pager button { font: inherit; cursor: pointer; padding: 3px 12px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); }
+    .pager button[disabled] { opacity: 0.35; cursor: default; }
+    .one { padding: 0 16px 8px; font-size: 0.85em; }
+    .one a { color: var(--primary-color); cursor: pointer; }
+  `;
+
+  static getStubConfig(hass) {
+    return { ...super.getStubConfig(hass), page_size: 5 };
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  setConfig(config) {
+    this._built = false;
+    super.setConfig(config);
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    if (hass.entities !== this._registry) {
+      this._registry = hass.entities;
+      this._ids = trackerEntities(hass, this._config.device_id);
+    }
+    const today = hass.states[this._ids.logbook_unique_today];
+    if (!today) {
+      // Logbook off: the base card's "not found" message
+      this._built = false;
+      this._render();
+      return;
+    }
+    if (!this._built) {
+      this._build();
+      this._seen = today.state;
+      this._search();
+    } else if (today.state !== this._seen) {
+      // A new aircraft today: refresh the first page, quietly
+      this._seen = today.state;
+      if (!this._offset) this._search();
+    }
+  }
+
+  get _pageSize() {
+    const n = Number(this._config.page_size ?? 10);
+    return Number.isFinite(n) ? Math.max(1, Math.min(Math.round(n), 100)) : 10;
+  }
+
+  _build() {
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this._built = true;
+    this._query = this._query || "";
+    this._day = this._day || "";
+    this._only = this._only || "";
+    this._offset = 0;
+    const title = this._config.title ?? this.constructor.defaultTitle;
+    this.shadowRoot.innerHTML = `
+      <ha-card>
+        <div class="header"><div class="title">${esc(title)}</div><div class="muted count"></div></div>
+        <div class="controls">
+          <input class="q" type="search" placeholder="Callsign, tail, hex or type" aria-label="Search the logbook" value="${esc(this._query)}">
+          <input class="day" type="date" aria-label="Day" value="${esc(this._day)}">
+        </div>
+        <div class="chips">${BROWSER_FILTERS.map(([value, label]) =>
+          `<button class="chip${value === this._only ? " on" : ""}" data-only="${value}">${label}</button>`).join("")}</div>
+        <div class="results"><div class="empty">Searching…</div></div>
+      </ha-card><style>${BASE_STYLE}${this.constructor.style}</style>`;
+    const root = this.shadowRoot;
+    const again = () => { this._offset = 0; this._search(); };
+    root.querySelector(".q").addEventListener("input", (ev) => {
+      this._query = ev.target.value;
+      clearTimeout(this._typing);
+      this._typing = setTimeout(again, 300);
+    });
+    root.querySelector(".day").addEventListener("change", (ev) => { this._day = ev.target.value; again(); });
+    root.querySelectorAll(".chip").forEach((chip) => chip.addEventListener("click", () => {
+      this._only = chip.dataset.only;
+      root.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === chip));
+      again();
+    }));
+    root.querySelector(".results").addEventListener("click", (ev) => {
+      const el = ev.target.closest("[data-act]");
+      if (!el || el.disabled) return;
+      const act = el.dataset.act;
+      if (act === "prev") this._offset = Math.max(0, this._offset - this._pageSize);
+      else if (act === "next") this._offset += this._pageSize;
+      else {
+        // One airframe's whole history, or back to everything
+        this._query = act === "hex" ? el.dataset.hex : "";
+        this._day = "";
+        this._offset = 0;
+        root.querySelector(".q").value = this._query;
+        root.querySelector(".day").value = "";
+      }
+      this._search();
+    });
+  }
+
+  async _search() {
+    const asked = (this._asked = (this._asked || 0) + 1);
+    const msg = { type: LOGBOOK_SEARCH, query: this._query.trim().slice(0, 40), limit: this._pageSize, offset: this._offset };
+    if (this._config.device_id) msg.device_id = this._config.device_id;
+    if (this._day) { msg.day_from = this._day; msg.day_to = this._day; }
+    if (this._only) msg.only = this._only;
+    let found, error;
+    try {
+      found = await this._hass.callWS(msg);
+    } catch (err) {
+      error = err?.message || "The logbook could not be searched";
+    }
+    // A slower, older answer must not replace a newer one
+    if (asked !== this._asked || !this._built) return;
+    this._draw(found, error);
+  }
+
+  _clock(ts) {
+    return new Date(ts * 1000).toLocaleTimeString(this._hass.locale?.language, { hour: "numeric", minute: "2-digit" });
+  }
+
+  _when(row) {
+    const first = this._clock(row.first_seen), last = this._clock(row.last_seen);
+    const times = first === last ? first : `${first} – ${last}`;
+    const day = localDay(row.day);
+    const today = new Date().toDateString() === day.toDateString();
+    const label = today ? "Today" : day.toLocaleDateString(this._hass.locale?.language, {
+      month: "short", day: "numeric", year: day.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+    return `<div>${esc(label)}</div><div>${esc(times)}</div>`;
+  }
+
+  _row(row) {
+    const tail = row.registration && row.registration !== "Unknown" ? row.registration : null;
+    const ident = row.callsign || tail || row.hex.toUpperCase();
+    const about = [row.callsign ? tail : null, row.type_description || row.aircraft_type].filter(Boolean).join(" · ");
+    const figures = [
+      row.distance_display ? `closest ${row.distance_display}` : null,
+      row.altitude_display ? `lowest ${row.altitude_display}` : null,
+      row.days_seen > 1 ? `seen on ${row.days_seen} days` : null,
+    ].filter(Boolean).join(" · ");
+    const tags = row.uat ? ' <span class="tag">UAT</span>' : "";
+    return `<div class="sighting" data-act="hex" data-hex="${esc(row.hex)}" title="Show every day this aircraft was seen">
+      <div class="who">
+        <div><span class="ident">${esc(ident)}</span> ${categoryIcon({ alert_category: row.category })}${tags} <span class="small">${esc(about)}</span></div>
+        <div class="small">${esc(figures || row.hex.toUpperCase())}</div>
+      </div>
+      <div class="when">${this._when(row)}</div>
+    </div>`;
+  }
+
+  _draw(found, error) {
+    const root = this.shadowRoot;
+    const results = root.querySelector(".results");
+    const count = root.querySelector(".count");
+    if (error) {
+      count.textContent = "";
+      results.innerHTML = `<div class="empty">${esc(error)}</div>`;
+      return;
+    }
+    const { total, airframes, rows, offset } = found;
+    const lang = this._hass.locale?.language;
+    const n = (value) => Number(value).toLocaleString(lang);
+    count.textContent = total ? `${n(total)} sighting${total === 1 ? "" : "s"} · ${n(airframes)} aircraft` : "";
+    const filtered = this._query || this._day || this._only;
+    if (!rows.length) {
+      const since = found.logging_since
+        ? ` Logging since ${esc(localDay(found.logging_since).toLocaleDateString(lang, { month: "short", day: "numeric", year: "numeric" }))}.` : "";
+      results.innerHTML = `<div class="empty">${filtered ? "Nothing in the logbook matches." : "The logbook is empty so far."}${since}</div>`;
+      return;
+    }
+    const one = /^~?[0-9a-f]{6}$/i.test(this._query.trim())
+      ? `<div class="one"><a data-act="all">← All aircraft</a></div>` : "";
+    const last = offset + rows.length;
+    results.innerHTML = `${one}${rows.map((row) => this._row(row)).join("")}
+      <div class="pager">
+        <button data-act="prev"${offset ? "" : " disabled"}>‹ Newer</button>
+        <span>${n(offset + 1)}–${n(last)} of ${n(total)}</span>
+        <button data-act="next"${last < total ? "" : " disabled"}>Older ›</button>
+      </div>`;
+  }
+}
+
 /* ----- Polar "radar" ---------------------------------------------------- */
 
 // Label of the display unit of distance -> units per statute mile. All the
@@ -1340,6 +1558,8 @@ const CARDS = [
     "Tracked aircraft, closest distance, military count and database health."],
   ["adsb-logbook-card", AdsbLogbookCard, "ADSB Logbook",
     "What your receiver has seen: unique aircraft today by the hour, most common and newest types, and your records. Needs the logbook turned on."],
+  ["adsb-logbook-browser-card", AdsbLogbookBrowserCard, "ADSB Logbook Browser",
+    "Search everything your receiver has logged by callsign, tail, hex or type, day by day. Tap an aircraft for every day it was seen. Needs the logbook turned on."],
   ["adsb-radar-card", AdsbRadarCard, "ADSB Radar",
     "Aircraft around your home by bearing and distance, with range rings, trails and nearby airports. Tap one for details."],
 ];

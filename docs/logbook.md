@@ -8,7 +8,7 @@ Turn on **CONFIGURE → Logbook** to keep a small local history of the aircraft 
 - Per airframe per local day it keeps first and last seen, callsign, registration, type, closest distance, lowest altitude, military/notable category, and whether the position came from MLAT or TIS-B. Per type it keeps when and by which airframe it was first seen. Positions and tracks are not stored, only distances, and the receiver location is never stored.
 - The data lives in a SQLite file per feeder, `adsb_aircraft_tracker/logbook_<entry id>.db` in your configuration folder, written once a minute and when the integration unloads. Per-day rows older than **Keep per-day details for** (default 90 days) are deleted; the types and records are kept. A busy receiver logs about 2,000 airframes a day.
 - Turning the option off removes the [logbook sensors](entities.md#logbook-sensors) but keeps the file. Removing the integration deletes it.
-- The **ADSB Logbook** [dashboard card](cards.md) shows it all in one place.
+- The **ADSB Logbook** [dashboard card](cards.md) shows it all in one place, and the **ADSB Logbook Browser** card [searches it](cards.md#logbook-browser) by callsign, tail number, hex or type.
 
 **Export and clear.** Two actions (**Developer tools → Actions**, administrators only) work on the logbook:
 

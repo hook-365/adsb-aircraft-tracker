@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md) · [All documentation](README.md)
 
-The integration ships six dashboard cards. There's nothing to install: they load automatically with the integration. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**. The picker previews each card with your live traffic, photos included; pick one and it's done.
+The integration ships seven dashboard cards. There's nothing to install: they load automatically with the integration. Edit a dashboard → **Add card** → **By card** tab → search **ADSB**. The picker previews each card with your live traffic, photos included; pick one and it's done.
 
 ![Home Assistant's Add card picker showing four ADSB cards with live previews: the aircraft tracker, closest aircraft, military alert and stats](https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/card-picker.png)
 
@@ -13,6 +13,7 @@ The integration ships six dashboard cards. There's nothing to install: they load
 | **ADSB Military Alert** (`custom:adsb-military-card`) | A green "all clear", or a red alert listing each military aircraft detected |
 | **ADSB Stats** (`custom:adsb-stats-card`) | Tracked aircraft, closest distance and military count; notable aircraft count when that option is on. A **UAT** tile when a [UAT list](configuration.md#uat-978-mhz-receivers) is read. A **Receiver** line with message rate, signal, noise, strong signals and gain when the feeder reports [receiver stats](entities.md#receiver-sensors). A database tile appears only if the military or notable database failed to load |
 | **ADSB Logbook** (`custom:adsb-logbook-card`) | With the [logbook](logbook.md) on: unique aircraft today with a bar per hour, yesterday, the last seven days and your busiest day, the most common types today, the newest types (today's marked **new**), and the furthest and lowest-overhead records |
+| **ADSB Logbook Browser** (`custom:adsb-logbook-browser-card`) | With the [logbook](logbook.md) on: search everything it holds by callsign, tail number, hex or type, for one day or all of them, newest first. Tap an aircraft for every day it was seen |
 | **ADSB Radar** (`custom:adsb-radar-card`) | Aircraft around your home by bearing and distance, north up: range rings in your distance unit out to 150 miles at most, a short trail behind each aircraft, callsign and altitude for the nearest, and the airports and runways in range. Tap an aircraft for its details. No map tiles and no outside requests |
 
 Every card finds your tracker's entities by itself, so they work whatever your entity IDs are. If you have more than one feeder, pick which tracker in the card editor. Tap any card or row for details.
@@ -39,11 +40,42 @@ latest_types: 5   # optional, newest types to list (0-10, 0 hides them)
 records: true     # optional, false hides the records
 ```
 
+## Logbook browser
+
+The logbook card is the summary; the browser is for looking things up. It
+reads the logbook's own file, so it reaches back as far as your retention
+setting, and it includes the aircraft overhead right now.
+
+- **Search** looks for your text anywhere in the callsign, tail number, hex
+  code and type code: `ual`, `N57`, `C17`, `ae0`.
+- **The day field** limits the list to one day. Empty, every day is searched.
+- **Military & notable** keeps only aircraft the integration put in a
+  category; **UAT** only those heard on 978 MHz.
+- **Tap an aircraft** for every day it was seen; **← All aircraft** goes back.
+- **‹ Newer** and **Older ›** page through the list.
+
+Each line is one aircraft on one day: its callsign, tail and type, how close
+and how low it came, on how many days you have logged it, and when it was
+first and last heard that day.
+
+```yaml
+type: custom:adsb-logbook-browser-card
+title: Logbook Browser   # optional
+page_size: 10            # optional, sightings per page (5-50)
+```
+
+The logbook keeps one line per aircraft per day, so this is not a flight
+log: two visits on the same day are one line, with the day's last callsign,
+and there are no tracks. Operator and route are not kept, so they cannot be
+searched.
+
+## Radar
+
 <img src="https://raw.githubusercontent.com/hook-365/adsb-aircraft-tracker/main/images/radar-card.png" alt="ADSB Radar card: aircraft around home as arrows with trails on range rings out to 50 miles, callsigns and altitudes on the nearest, nearby airports and runways, and the selected aircraft's details below" width="420">
 
 *Example traffic around Seattle, drawn by the card from sample data.*
 
-So has the radar card:
+The radar card has its own options:
 
 ```yaml
 type: custom:adsb-radar-card

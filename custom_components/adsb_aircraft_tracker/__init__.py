@@ -41,6 +41,7 @@ from .database_updater import async_setup_database_services
 from .photo_client import PhotoClient
 from .route_client import RouteClient
 from .state_client import StateClient
+from .logbook_api import async_setup_logbook_api
 from .intent import async_remove_intents, async_setup_intents
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,7 +93,8 @@ async def _async_register_card(hass: HomeAssistant) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up ADSB Aircraft Tracker from a config entry."""
     await _async_register_card(hass)
-    
+    async_setup_logbook_api(hass)
+
     # Create data coordinator (options override the original setup data)
     update_interval = timedelta(
         seconds=entry.options.get(
